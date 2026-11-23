@@ -44,6 +44,7 @@ pub fn navigator_gpu_view(app: &PhotocraftApp, idx: usize, rect: Rect, ctx: &egu
         channel: 0,
         offset: [0.0, 0.0],
         projection: None,
+        projection_rot: None,
         ..params
     })
 }

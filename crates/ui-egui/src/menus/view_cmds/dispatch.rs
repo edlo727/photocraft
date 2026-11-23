@@ -51,6 +51,8 @@ pub fn handles(id: &str) -> bool {
             | "view.patternPreview"
             | "view.pixelArtPreview"
             | "view.equirectLiveProjection"
+            | "view.exportProjectionView"
+            | "view.levelPanorama"
             | "view.projectionBrushDocumentPixels"
             | "view.floatDisplayLargeDocuments"
             | "view.rotateView"
@@ -90,6 +92,7 @@ pub(super) fn is_enabled_with_engine(app: &PhotocraftApp, id: &str, engine_enabl
         "view.screenMode.cycle" => app.ui.text_edit.is_none() && (doc || app.ui.view.screen_mode != "standard"),
         "view.screenMode.fullScreen" | "view.screenMode.fullScreenWithMenuBar" => doc,
         "view.twoHundredPercent" | "view.printSize" | "view.fitLayersOnScreen" | "view.rotateView" | "view.resetView" => doc,
+        "view.exportProjectionView" | "view.levelPanorama" => crate::live_projection_level::enabled(app),
         "view.fitArtboardOnScreen" => app.session.active().is_some_and(|d| d.doc.has_artboards()),
         i if i.starts_with("window.arrange.") => match &i["window.arrange.".len()..] {
             "consolidateAllToTabs" => true,
@@ -341,6 +344,12 @@ fn run(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, p: &Value) -> Res
         let cur = app.ui.tool_options.projection_brush_doc_px;
         app.ui.tool_options.projection_brush_doc_px = flag_param(p, cur);
         return Ok(json!(app.ui.tool_options.projection_brush_doc_px));
+    }
+    if id == crate::live_projection_level::EXPORT_COMMAND {
+        return crate::live_projection_level::open_export(app, ctx);
+    }
+    if id == crate::live_projection_level::LEVEL_COMMAND {
+        return crate::live_projection_level::open_level(app, ctx);
     }
     if id == crate::live_projection::COMMAND {
         let i = app.session.active_index().ok_or("no document")?;

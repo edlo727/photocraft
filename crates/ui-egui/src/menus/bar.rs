@@ -351,6 +351,9 @@ pub fn menu_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
     ui.ctx().data_mut(|d| {
         d.insert_temp(exr_state_id, exr_state);
     });
+    // View › Export Projection View… and Level Panorama… panels.
+    let ctx = ui.ctx().clone();
+    crate::live_projection_level::windows(app, &ctx);
     edge
 }
 

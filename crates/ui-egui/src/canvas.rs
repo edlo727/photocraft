@@ -445,6 +445,7 @@ fn paint_canvas(
             channel: app.session.color.viewer_channel(doc.id).code(),
             offset: [0.0, 0.0],
             projection: None,
+            projection_rot: None,
         };
         paint_gpu_view(painter, rect, params, &pattern);
     } else if gpu_ok && viewport_pages::show(app, ctx, idx, &xf, view.zoom) {
@@ -470,6 +471,7 @@ fn paint_canvas(
             channel: app.session.color.viewer_channel(doc.id).code(),
             offset: [0.0, 0.0],
             projection: None,
+            projection_rot: None,
         };
         paint_gpu_view(painter, rect, params, &pattern);
     } else if gpu_ok && ensure_gpu(app, ctx, idx, redraw_focus(&target_xf, &xf)) {
@@ -494,6 +496,7 @@ fn paint_canvas(
             channel: app.session.color.viewer_channel(doc.id).code(),
             offset: [0.0, 0.0],
             projection: None,
+            projection_rot: None,
         };
         if app.navigator_plain.contains(&doc.id) {
             app.navigator_gpu.insert(doc.id, params);

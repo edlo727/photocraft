@@ -112,6 +112,11 @@ fn clear(px: &mut [f32], k: f32, alpha: Option<usize>, bg: &[f32]) {
     }
 }
 
+/// `qᵀ` (the inverse rotation).
+pub fn transpose_rot(q: &Rot) -> Rot {
+    transpose(q)
+}
+
 pub(crate) fn transpose(q: &Rot) -> Rot {
     [[q[0][0], q[1][0], q[2][0]], [q[0][1], q[1][1], q[2][1]], [q[0][2], q[1][2], q[2][2]]]
 }

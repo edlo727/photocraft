@@ -85,6 +85,10 @@ impl CanvasCallback {
             }
             _ => [0.0; 6],
         };
+        let qr = match p.projection_rot {
+            Some(q) if q.iter().all(|v| v.is_finite()) => [q[0], q[1], q[2], q[3], 1.0],
+            _ => [0.0, 0.0, 0.0, 1.0, 0.0],
+        };
         // 32-bit preview: linear-light gain 2^exposure (0 = off) and 1 / gamma.
         let (gain, inv_gamma) = match p.hdr {
             Some([e, gm]) if e.is_finite() && gm.is_finite() && gm > 0.0 => (2f32.powf(e.clamp(-20.0, 20.0)), 1.0 / gm.max(0.01)),
@@ -130,17 +134,17 @@ impl CanvasCallback {
             p.center[0],
             p.center[1],
             f32::from(p.channel.min(5)),
-            0.0,
-            0.0,
-            0.0,
+            qr[0],
+            qr[1],
+            qr[2],
             proj[0],
             proj[1],
             proj[2],
             proj[3],
             proj[4],
             proj[5],
-            0.0,
-            0.0,
+            qr[3],
+            qr[4],
         ]
     }
 }

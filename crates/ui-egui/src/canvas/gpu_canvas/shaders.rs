@@ -8,9 +8,9 @@ struct View {
     f: vec4<f32>, // checker dark rgb, 32-bit preview gain (2^exposure; 0 = off)
     g: vec4<f32>, // gamut warning rgb, 32-bit preview 1 / gamma
     h: vec4<f32>, // cos, sin, center_doc_x, center_doc_y
-    i: vec4<f32>, // viewer channel (0 RGB, 1 R, 2 G, 3 B, 4 A, 5 luminance), unused ×3
+    i: vec4<f32>, // viewer channel (0 RGB, 1 R, 2 G, 3 B, 4 A, 5 luminance), Level Panorama quaternion x, y, z
     j: vec4<f32>, // live projection: on (1), yaw, pitch (radians), view-plane units per device px
-    k: vec4<f32>, // live projection: view centre x, y (device px), unused, unused
+    k: vec4<f32>, // live projection: view centre x, y (device px), Level Panorama quaternion w, on (1)
 };
 struct Tile { r: vec4<f32>, core: vec4<f32> }; // x, y, w, h in doc px; drawn x0, y0, x1, y1
 
@@ -378,7 +378,12 @@ fn fs_proj(in: VOut) -> @location(0) vec4<f32> {
     let f = vec3(cp * sy, sp, cp * cy);
     let r = vec3(cy, 0.0, -sy);
     let u = vec3(-sp * sy, cp, -sp * cy);
-    let dir = normalize(f + dx * r + dy * u);
+    var dir = normalize(f + dx * r + dy * u);
+    if (view.k.w > 0.5) {
+        // View › Level Panorama preview: look up the latlong along the turned direction.
+        let q = view.i.yzw;
+        dir = dir + 2.0 * cross(q, cross(q, dir) + view.k.z * dir);
+    }
     let lon = atan2(dir.x, dir.z);
     let lat = asin(clamp(dir.y, -1.0, 1.0));
     let size_doc = view.b.zw;

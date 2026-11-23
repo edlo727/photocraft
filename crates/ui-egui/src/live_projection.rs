@@ -241,8 +241,14 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let doc = app.session.documents()[idx].doc.clone();
     // What the view shows on the latlong: the GPU budget focuses there and a background
     // redraw (large documents, v0.10) finishes those blocks first.
+    // View › Level Panorama preview: the view looks up the latlong through the level rotation.
+    let level_q = crate::live_projection_level::preview(&ctx, idx);
     let seen = {
         let vp = ViewProjection::new(cam.camera(), f64::from(rect.width() * ppp), f64::from(rect.height() * ppp));
+        let vp = match &level_q {
+            Some(q) => vp.rotated(&photocraft_engine::projected_transform::transpose_rot(q)),
+            None => vp,
+        };
         let rects = photocraft_engine::equirect::view_rect_to_equirect(&vp, [0.0, 0.0, vp.w, vp.h], doc.size.width, doc.size.height, 2.0);
         rects.iter().fold(photocraft_geom::Rect::EMPTY, |acc, r| {
             let r = photocraft_geom::Rect::new(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32);
@@ -268,6 +274,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             offset: [0.0, 0.0],
             channel: app.session.color.viewer_channel(doc.id).code(),
             projection: Some([cam.yaw, cam.pitch, cam.fov]),
+            projection_rot: level_q.as_ref().map(crate::live_projection_level::shader_quaternion),
         };
         crate::gpu_canvas::GpuCanvas::paint(&painter, rect, params);
     } else {
@@ -289,7 +296,10 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let cloning = matches!(tool, Tool::CloneStamp | Tool::Healing);
     let alt = ctx.input(|i| i.modifiers.alt);
     // Free Transform's handles take the pointer while it is up, whatever the tool.
-    let transforming = crate::live_projection_xform::transform(app, &ctx, &response, &painter, rect, ppp, idx);
+    // Level Panorama: its guides and horizon picks; the tools are off while its panel is open.
+    let leveling = crate::live_projection_level::holds(&ctx, idx);
+    crate::live_projection_level::canvas(&ctx, &response, &painter, rect, ppp, idx, &vp);
+    let transforming = leveling || crate::live_projection_xform::transform(app, &ctx, &response, &painter, rect, ppp, idx);
     if transforming {
     } else if paints && cloning && alt {
         // ⌥/Alt-click (or press) sets the source: a direction, so looking around keeps it.

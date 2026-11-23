@@ -204,6 +204,7 @@ use input::page_keys;
 use input::scrub_wrap;
 pub use input::shortcut_dispatch;
 pub mod live_projection;
+pub mod live_projection_level;
 pub mod live_projection_misc;
 pub mod live_projection_path;
 pub mod live_projection_select;

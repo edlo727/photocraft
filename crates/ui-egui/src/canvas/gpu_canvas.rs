@@ -160,6 +160,9 @@ pub struct ViewParams {
     /// perspective camera, `[yaw, pitch, vertical fov]` in degrees (live_projection.rs). `zoom`,
     /// `center` and `rotation` are then unused.
     pub projection: Option<[f32; 3]>,
+    /// View › Level Panorama preview: the view samples the latlong along this unit quaternion
+    /// `[x, y, z, w]` applied to each view direction (the inverse of the level rotation).
+    pub projection_rot: Option<[f32; 4]>,
 }
 
 /// Mip level the live projection pass (`fs_proj`, `proj_lod`) samples for a device pixel at

@@ -461,4 +461,119 @@ mod tests {
         assert!((f64::from(c[1]) - v / f64::from(ih)).abs() < 0.01, "{c:?} vs {v}");
         assert!((c[3] - 1.0).abs() < 1e-4);
     }
+
+    /// A 32-bit latlong whose red is 1 above a horizon tilted by `tilt` (and green 4.5, to check
+    /// values above 1 survive).
+    fn tilted_session(tilt: &Rot) -> Session {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 1024, "height": 512, "depth": 32})).unwrap();
+        let st = s.active_mut().unwrap();
+        let id = st.active_layer.unwrap();
+        let surf = std::sync::Arc::make_mut(&mut st.doc).layer_mut(id).unwrap().surface_mut().unwrap();
+        let n = surf.channels();
+        let inv = transpose(tilt);
+        let mut buf = vec![0f32; 1024 * 512 * n];
+        for (i, px) in buf.chunks_mut(n).enumerate() {
+            let (x, y) = ((i % 1024) as f64 + 0.5, (i / 1024) as f64 + 0.5);
+            let d = rot(&inv, equirect_to_dir(x, y, 1024.0, 512.0));
+            px[0] = if d[1] > 0.0 { 1.0 } else { 0.0 };
+            px[1] = 4.5;
+            px[2] = 0.0;
+            if n > 3 {
+                px[3] = 1.0;
+            }
+        }
+        surf.write_region(Rect::new(0, 0, 1024, 512), &buf);
+        s
+    }
+
+    fn sky_mismatch(s: &Session) -> f64 {
+        let d = s.active().unwrap();
+        let surf = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap();
+        let mut bad = 0usize;
+        for y in 0..512 {
+            for x in 0..1024 {
+                let sky = y < 256;
+                if (surf.rgba(x, y)[0] > 0.5) != sky {
+                    bad += 1;
+                }
+            }
+        }
+        bad as f64 / (1024.0 * 512.0)
+    }
+
+    #[test]
+    fn level_panorama_straightens_the_latlong_and_undoes() {
+        let tilt = mul(&rot_x(8.0), &rot_z(-11.0));
+        let mut s = tilted_session(&tilt);
+        let before = sky_mismatch(&s);
+        assert!(before > 0.03, "the test image is tilted: {before}");
+        let pts: Vec<[f64; 3]> = [10.0, 95.0, 200.0, 290.0].iter().map(|&a: &f64| rot(&tilt, [a.to_radians().sin(), 0.0, a.to_radians().cos()])).collect();
+        let q = level_from_points(&pts).unwrap();
+        let r = s.execute("image.levelPanorama", json!({"rotation": q.concat()})).unwrap();
+        assert_eq!(r["skipped"], json!([]));
+        let after = sky_mismatch(&s);
+        assert!(after < 0.003, "levelled: {after}");
+        // Values above 1 survive the resampling.
+        let d = s.active().unwrap();
+        let g = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().rgba(500, 100)[1];
+        assert!((g - 4.5).abs() < 1e-4, "{g}");
+        s.execute("edit.undo", json!({})).unwrap();
+        assert!((sky_mismatch(&s) - before).abs() < 1e-9);
+        // Yaw/pitch/roll form: a 90° turn moves every column a quarter of the width right.
+        let col = |s: &Session, x: i32| {
+            let d = s.active().unwrap();
+            let surf = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap();
+            (0..512).map(|y| surf.rgba(x, y)[0]).collect::<Vec<f32>>()
+        };
+        let was = col(&s, 100);
+        s.execute("image.levelPanorama", json!({"yaw": 90.0})).unwrap();
+        let now = col(&s, 356);
+        assert!(was.iter().zip(&now).all(|(a, b)| (a - b).abs() < 1e-4));
+    }
+
+    #[test]
+    fn export_projection_view_writes_a_32_bit_exr_of_the_view() {
+        // As in production: a latlong opened from a 32-bit EXR (a linear document).
+        let mut s = tilted_session(&IDENTITY);
+        let dir = std::env::temp_dir().join(format!("pc-export-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("latlong.exr");
+        crate::cmd::file_cmds::save_doc(&s.active().unwrap().doc, &src.to_string_lossy(), crate::cmd::file_cmds::SaveOpts::default()).unwrap();
+        let mut s = Session::new();
+        crate::cmd::file_cmds::open_bytes_as(&mut s, "latlong.exr", &std::fs::read(&src).unwrap(), None, None).unwrap();
+        let green = {
+            let d = s.active().unwrap();
+            d.doc.walk().into_iter().find_map(|(_, _, l)| l.surface().map(|x| x.rgba(10, 10)[1])).unwrap()
+        };
+        assert!(green > 1.0, "the source keeps values above 1: {green}");
+        let exr = dir.join("view.exr");
+        let r = s
+            .execute(
+                "file.exportProjectionView",
+                json!({"path": exr.to_string_lossy(), "projection": {"yaw": 20.0, "pitch": 0.0, "fov": 70.0, "width": 320, "height": 200}}),
+            )
+            .unwrap();
+        assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(320), Some(200)));
+        let bytes = std::fs::read(&exr).unwrap();
+        crate::cmd::file_cmds::open_bytes_as(&mut s, "view.exr", &bytes, None, None).unwrap();
+        let d = s.active().unwrap();
+        assert_eq!((d.doc.size.width, d.doc.size.height), (320, 200));
+        assert_eq!(d.doc.depth, photocraft_color::SampleType::F32, "EXR stays 32-bit float");
+        let surf = d.doc.walk().into_iter().find_map(|(_, _, l)| l.surface().cloned()).unwrap();
+        let (top, bottom) = (surf.rgba(160, 40), surf.rgba(160, 160));
+        assert!(top[0] > 0.99 && bottom[0] < 0.01, "sky above, ground below: {top:?} {bottom:?}");
+        assert!((top[1] - green).abs() < 1e-3 * green, "the view's values are the latlong's exactly: {top:?} vs {green}");
+        // PNG and TIFF too.
+        for ext in ["png", "tif"] {
+            let p = dir.join(format!("view.{ext}"));
+            s.execute(
+                "file.exportProjectionView",
+                json!({"path": p.to_string_lossy(), "projection": {"yaw": 0.0, "pitch": 0.0, "fov": 90.0, "width": 64, "height": 48}}),
+            )
+            .unwrap();
+            assert!(std::fs::metadata(&p).unwrap().len() > 0);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
