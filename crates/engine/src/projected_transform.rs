@@ -40,7 +40,7 @@ pub fn projection_of(p: &Value, cmd: &str) -> Result<ViewProjection> {
 }
 
 /// A row band `[y0, y1)` of a surface, full width, sampled with wrap-around in x.
-struct Band {
+pub(crate) struct Band {
     buf: Vec<f32>,
     w: i64,
     y0: i64,
@@ -49,7 +49,7 @@ struct Band {
 }
 
 impl Band {
-    fn read(s: &Surface, w: i32, y0: i32, y1: i32) -> Band {
+    pub(crate) fn read(s: &Surface, w: i32, y0: i32, y1: i32) -> Band {
         Band { buf: s.read_region(Rect::new(0, y0, w, y1)), w: i64::from(w), y0: i64::from(y0), y1: i64::from(y1), n: s.channels() }
     }
     fn tap(&self, x: i64, y: i64) -> usize {
@@ -57,7 +57,7 @@ impl Band {
         ((y * self.w + x) as usize) * self.n
     }
     /// Bilinear at pixel-centre position (x, y); a non-finite tap makes that channel nearest.
-    fn sample(&self, x: f64, y: f64, out: &mut [f32]) {
+    pub(crate) fn sample(&self, x: f64, y: f64, out: &mut [f32]) {
         let (fx, fy) = (x - 0.5, y - 0.5);
         let (x0, y0) = (fx.floor(), fy.floor());
         let (tx, ty) = ((fx - x0) as f32, (fy - y0) as f32);
@@ -112,20 +112,20 @@ fn clear(px: &mut [f32], k: f32, alpha: Option<usize>, bg: &[f32]) {
     }
 }
 
-fn transpose(q: &Rot) -> Rot {
+pub(crate) fn transpose(q: &Rot) -> Rot {
     [[q[0][0], q[1][0], q[2][0]], [q[0][1], q[1][1], q[2][1]], [q[0][2], q[1][2], q[2][2]]]
 }
 
 /// `layer.projectedRotate` — see the module docs.
 /// Pixel-centre directions of an equirect grid from per-column and per-row sines and cosines:
 /// the same values as `equirect_to_dir`, without two of its four trig calls per pixel.
-struct Trig {
+pub(crate) struct Trig {
     lon: Vec<(f64, f64)>,
     lat: Vec<(f64, f64)>,
 }
 
 impl Trig {
-    fn new(iw: i32, ih: i32) -> Self {
+    pub(crate) fn new(iw: i32, ih: i32) -> Self {
         let (fw, fh) = (f64::from(iw), f64::from(ih));
         let lon = (0..iw).map(|x| ((f64::from(x) + 0.5) / fw - 0.5) * std::f64::consts::TAU).map(f64::sin_cos).collect();
         let lat = (0..ih)
@@ -134,7 +134,7 @@ impl Trig {
             .collect();
         Trig { lon, lat }
     }
-    fn dir(&self, x: i32, y: i32) -> [f64; 3] {
+    pub(crate) fn dir(&self, x: i32, y: i32) -> [f64; 3] {
         let ((so, co), (sl, cl)) = (self.lon[x as usize], self.lat[y as usize]);
         [cl * so, sl, cl * co]
     }

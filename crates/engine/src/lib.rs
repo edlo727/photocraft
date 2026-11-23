@@ -125,6 +125,7 @@ pub mod projected_path;
 pub mod projected_select;
 pub mod projected_tool;
 pub mod projected_transform;
+pub mod projected_level;
 pub use cmd::layer_nav_cmds;
 pub use cmd::layer_xmp_cmds;
 pub use cmd::lens_cmds;

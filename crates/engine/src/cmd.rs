@@ -1098,6 +1098,24 @@ fn build() -> Vec<CommandSpec> {
             crate::projected_transform::projected_rotate
         ),
         cmd!(
+            "image.levelPanorama",
+            "Level Panorama",
+            [],
+            None,
+            r##"{"rotation":[9 numbers]? (row-major, where content at direction a lands at R·a) | "yaw":deg,"pitch":deg,"roll":deg (R = Ry(yaw)·Rx(pitch)·Rz(roll))} — View › Level Panorama: turns the whole latlong (every pixel layer, layer mask and alpha channel) by one sphere rotation at full resolution, e.g. to level a tilted horizon; clears the selection; returns the layers it could not turn as "skipped""##,
+            has_doc,
+            crate::projected_level::level_panorama
+        ),
+        cmd!(
+            "file.exportProjectionView",
+            "Export Projection View",
+            [],
+            None,
+            r##"{"path":"out.png|.tif|.exr|…","projection":{"yaw":deg,"pitch":deg,"fov":deg (vertical),"width":px,"height":px},"rotation":[9 numbers]? (a Level Panorama preview)} — View › Export Projection View: renders what the Equirectangular Live Projection view shows from the document composite (no display transform; EXR keeps 32-bit float) and saves it"##,
+            has_doc,
+            crate::projected_level::export_projection_view
+        ),
+        cmd!(
             "layer.projectedPlace",
             "Free Transform / Paste (Live Projection)",
             [],
