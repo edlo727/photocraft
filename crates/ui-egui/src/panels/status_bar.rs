@@ -1,225 +1,200 @@
-use super::{PhotocraftApp, RichText, Tokens, label, vec2, widgets};
+use craft::behavior::CanvasView;
+use craft::behavior::kurbo::Size;
+use craft::theme::variant::Tone;
+use craft::ui::bars::{Bar, BarKind, StatusItem, StatusMessage, StatusProgress, StatusReadout, StatusValues};
+use craft::ui::contract::{Bind, MemoProps, MemoView, Outbox, ShowContainer as _};
+use craft::ui::layout_components::Row;
+use craft::ui::runtime::commands::CommandRef;
+use craft::ui::text::InvalidZoom;
+
+use super::{PhotocraftApp, chrome_ui};
 
 // ----------------------------------------------------------------------------- status bar
 
-/// The status bar's height and the height of the controls in it (zoom field, Fit), which leaves
-/// them an even margin above and below inside the bar (#2823).
-pub fn status_bar_heights(t: &Tokens) -> (f32, f32) {
-    if t.pro { (24.0, 18.0) } else { (30.0, 22.0) }
+/// A task's progress as the bar's trailing group shows it: its name, how much is done (`None` while it has reported
+/// nothing), the cancel button's label, and why it can't be cancelled.
+#[derive(Clone, Debug, PartialEq, MemoProps)]
+pub(crate) struct Progress {
+    pub label: String,
+    pub fraction: Option<f32>,
+    pub cancel: Option<String>,
+    pub refused: Option<String>,
 }
 
-pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    let t = Tokens::get(ui.ctx());
-    egui::Panel::bottom("status_bar")
-        .exact_size(status_bar_heights(&t).0)
-        .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
-        .show(ui, |ui| {
-            let control_h = status_bar_heights(&t).1;
-            // Read from the right in a right-to-left UI, with the trailing group at the left.
-            crate::direction::horizontal_centered(ui, |ui| {
-                if t.pro {
-                    crate::chrome_ui::status_bar_pro(app, ui);
-                    // Background job progress with Cancel, at the far end (#210).
-                    ui.with_layout(crate::direction::trailing(), |ui| {
-                        crate::jobs_ui::status_progress(app, ui);
-                        crate::background_redraw::status(app, ui);
-                        crate::chrome_ui::render_path_status(app, ui);
-                    });
-                    return;
-                }
-                if let (Some(st), Some(i)) = (app.session.active(), app.session.active_index()) {
-                    let (w, h, mode, bits, layers) =
-                        (st.doc.size.width, st.doc.size.height, crate::canvas::mode_label(&st.doc), st.doc.depth.bits(), st.doc.layer_count());
-                    let mut pct = app.ui.views[i].zoom * 100.0;
-                    let field =
-                        widgets::compact_wrapping_value_field(ui, &mut pct, crate::zoom_levels::percent_range(&app.ui.views[i]), "%", vec2(78.0, control_h))
-                            .accessible_name(tl!("Zoom"));
-                    if field.changed() {
-                        let animated = app.session.prefs().general.animated_zoom;
-                        crate::zoom_levels::set_from_field(&mut app.ui.views[i], field.dragged() || field.drag_started(), pct, animated);
-                    }
-                    widgets::vline(ui, 16.0);
-                    label(ui, &crate::i18n::fmt(tl!("{mode} Color · {bits} bit"), &[("mode", mode), ("bits", &bits.to_string())]));
-                    // 32-bit float documents composite the way Nuke does, which changes enough to
-                    // be worth saying on screen rather than leaving to be inferred from the depth.
-                    if st.doc.depth == photocraft_color::SampleType::F32 {
-                        let t = Tokens::get(ui.ctx());
-                        ui.label(RichText::new(tl!("Linear")).color(t.accent)).on_hover_text(tl!(
-                            "Scene-linear compositing. Blending and filters keep values above 1 and below 0, Add really adds light, \
-                             and Photoshop's Fill rule for the special eight modes and its text blending gamma are both off. Filters \
-                             that work on 0-1 values are unavailable."
-                        ));
-                    }
-                    widgets::vline(ui, 16.0);
-                    label(ui, &format!("{w} × {h} px"));
-                    widgets::vline(ui, 16.0);
-                    label(ui, &crate::i18n::trn(crate::i18n::current(), layers as u64, "{n} layer", "{n} layers"));
-                } else {
-                    label(ui, tl!("No document"));
-                }
-                if !app.ui.status.is_empty() {
-                    widgets::vline(ui, 16.0);
-                    let is_err = app.ui.status_error || app.ui.status.starts_with("Couldn");
-                    ui.label(RichText::new(&app.ui.status).color(if is_err { t.warning } else { t.text_faint }));
-                }
-                ui.with_layout(crate::direction::trailing(), |ui| {
-                    if app.session.active().is_some()
-                        && !t.pro
-                        && widgets::compact_button(ui, tl!("Fit"), control_h).clicked()
-                        && let Some(i) = app.session.active_index()
-                    {
-                        app.ui.views[i].fit_pending = true;
-                    }
-                    if app.session.has_jobs() {
-                        ui.add_space(6.0);
-                        crate::jobs_ui::status_progress(app, ui);
-                    }
-                    crate::background_redraw::status(app, ui);
-                    crate::chrome_ui::render_path_status(app, ui);
-                });
-            });
-        });
-    viewer_bar(app, ui);
-}
-
-/// The viewer bar above the status bar (Nuke's viewer controls), for the active document: the
-/// OCIO viewer (on/off, Display, View, Look from the config), the viewer channel, and for 32-bit
-/// documents exposure (stops) and gamma. Every control is display only and kept per document.
-fn viewer_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    if app.session.active().is_none() {
-        return;
+impl Progress {
+    fn widget(&self) -> StatusProgress {
+        let mut progress = StatusProgress::new(self.label.clone(), self.fraction);
+        if let Some(cancel) = &self.cancel {
+            progress = progress.cancel(cancel.clone());
+        }
+        if let Some(refused) = &self.refused {
+            progress = progress.cancel_refused(refused.clone());
+        }
+        progress
     }
-    let t = Tokens::get(ui.ctx());
-    let (bar_h, control_h) = status_bar_heights(&t);
-    egui::Panel::bottom("viewer_bar")
-        .exact_size(bar_h)
-        .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
-        .show(ui, |ui| {
-            crate::direction::horizontal_centered(ui, |ui| {
-                let mut run: Option<(&'static str, serde_json::Value)> = None;
-                match photocraft_engine::ocio_viewer::menus(&app.session) {
-                    Ok((v, cfg)) => {
-                        let mut on = v.enabled;
-                        if widgets::checkbox(ui, &mut on, tl!("OCIO")).on_hover_text(cfg.name().to_string()).changed() {
-                            run = Some(("view.ocioViewer", serde_json::json!({"enabled": on})));
-                        }
-                        ui.add_enabled_ui(on, |ui| {
-                            // Display and view as one menu, as Nuke's viewer lists them
-                            // ("ACES 1.0 - SDR Video (sRGB)"). The input colour space describes the
-                            // image, so it is Image › Input Colour Space…; a tag shows it here
-                            // while it isn't automatic.
-                            const SEP: char = '\u{1}';
-                            let short = |d: &str| d.trim_end_matches(" - Display").to_string();
-                            let several = cfg.displays().len() > 1;
-                            let keys: Vec<(String, String)> = cfg
-                                .displays()
-                                .iter()
-                                .flat_map(|d| {
-                                    d.views.iter().map(move |view| {
-                                        let label = if several { format!("{view} ({})", short(&d.name)) } else { view.clone() };
-                                        (format!("{}{SEP}{view}", d.name), label)
-                                    })
-                                })
-                                .collect();
-                            let views: Vec<(String, &str)> = keys.iter().map(|(k, l)| (k.clone(), l.as_str())).collect();
-                            let mut current = format!("{}{SEP}{}", v.display, v.view);
-                            if widgets::dropdown_literal(ui, "viewer-view", tl!("Viewer"), &mut current, &views, 240.0)
-                                && let Some((display, view)) = current.split_once(SEP)
-                            {
-                                run = Some(("view.ocioViewer", serde_json::json!({"display": display, "view": view})));
-                            }
-                            let tag = crate::input_space_ui::tag(&v.input);
-                            if !tag.is_empty()
-                                && ui
-                                    .add(egui::Label::new(RichText::new(tag).size(11.5).color(t.accent)).sense(egui::Sense::click()))
-                                    .on_hover_text(tl!("Image › Input Colour Space… (click to change)"))
-                                    .clicked()
-                            {
-                                run = Some((crate::input_space_ui::COMMAND, serde_json::json!({})));
-                            }
-                            if !cfg.looks().is_empty() {
-                                let mut look = v.look.clone();
-                                let mut looks: Vec<(String, &str)> = vec![(String::new(), tl!("No Look"))];
-                                looks.extend(cfg.looks().iter().map(|x| (x.clone(), x.as_str())));
-                                if widgets::dropdown_literal(ui, "viewer-look", tl!("Look"), &mut look, &looks, 130.0) {
-                                    run = Some(("view.ocioViewer", serde_json::json!({"look": look})));
-                                }
-                            }
-                            // Viewer LUT: none, a recent file, or Load… (any format OCIO reads).
-                            const LOAD: &str = "\u{0}load";
-                            let recent = app.session.color.recent_luts.clone();
-                            let name = |p: &str| std::path::Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned());
-                            let names: Vec<String> = recent.iter().map(|p| name(p)).collect();
-                            let mut luts: Vec<(String, &str)> = vec![(String::new(), tl!("No LUT"))];
-                            luts.extend(recent.iter().cloned().zip(names.iter().map(String::as_str)));
-                            let shown = name(&v.lut);
-                            if !v.lut.is_empty() && !recent.contains(&v.lut) {
-                                luts.push((v.lut.clone(), shown.as_str()));
-                            }
-                            luts.push((LOAD.to_string(), tl!("Load LUT…")));
-                            let mut lut = v.lut.clone();
-                            if widgets::dropdown_literal(ui, "viewer-lut", tl!("LUT"), &mut lut, &luts, 140.0) {
-                                if lut == LOAD {
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    if let Some(path) = rfd::FileDialog::new()
-                                        .add_filter("LUT", &["cube", "3dl", "csp", "spi1d", "spi3d", "spimtx", "clf", "ctf", "cc", "ccc", "cdl", "lut", "mga", "m3d", "itx", "look", "vf", "hdl", "cub", "1dl"])
-                                        .pick_file()
-                                    {
-                                        run = Some(("view.ocioViewer", serde_json::json!({"lut": path.to_string_lossy()})));
-                                    }
-                                } else {
-                                    run = Some(("view.ocioViewer", serde_json::json!({"lut": lut})));
-                                }
-                            }
-                            if !v.lut.is_empty() {
-                                let mut space = v.lut_space.clone();
-                                let spaces: Vec<(String, &str)> = cfg.colorspaces().iter().map(|c| (c.name.clone(), c.name.as_str())).collect();
-                                if widgets::dropdown_literal(ui, "viewer-lut-space", tl!("LUT input"), &mut space, &spaces, 170.0) {
-                                    run = Some(("view.ocioViewer", serde_json::json!({"lutSpace": space})));
-                                }
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        ui.label(RichText::new(crate::i18n::fmt(tl!("OCIO: {error}"), &[("error", &e)])).color(t.warning).size(11.5));
-                    }
-                }
-                widgets::vline(ui, 16.0);
-                let Some(st) = app.session.active() else { return };
-                let (doc, float) = (st.doc.id, st.doc.depth == photocraft_color::SampleType::F32);
-                let mut channel = app.session.color.viewer_channel(doc);
-                let channels: Vec<(photocraft_engine::proof_sim::ViewerChannel, &str)> =
-                    photocraft_engine::proof_sim::ViewerChannel::ALL.iter().map(|c| (*c, tl!(c.label()))).collect();
-                if widgets::dropdown(ui, "viewer-channel", tl!("Channel"), &mut channel, &channels, 100.0) {
-                    run = Some(("view.viewerChannel.rgb", serde_json::json!({"channel": channel.id()})));
-                }
-                if float {
-                    widgets::vline(ui, 16.0);
-                    let h = app.session.color.hdr.get(&doc).copied().unwrap_or_default();
-                    label(ui, tl!("Exposure"));
-                    let mut e = h.exposure;
-                    if widgets::value_field(ui, &mut e, -20.0..=20.0, "", 56.0).accessible_name(tl!("Exposure")).changed() {
-                        run = Some(("view.thirtyTwoBitPreviewOptions", serde_json::json!({"method": "exposureGamma", "exposure": e})));
-                    }
-                    label(ui, tl!("Gamma"));
-                    let mut g = h.gamma;
-                    if widgets::value_field(ui, &mut g, 0.1..=9.99, "", 56.0).accessible_name(tl!("Gamma")).changed() {
-                        run = Some(("view.thirtyTwoBitPreviewOptions", serde_json::json!({"method": "exposureGamma", "gamma": g})));
-                    }
-                    if (h.exposure != 0.0 || h.gamma != 1.0) && widgets::compact_button(ui, tl!("Reset"), control_h).clicked() {
-                        run = Some(("view.thirtyTwoBitPreviewOptions", serde_json::json!({"method": "exposureGamma", "exposure": 0.0, "gamma": 1.0})));
-                    }
-                }
-                // The IN: tag opens Image › Input Colour Space… (its dialog, as the menu does).
-                let result = match run {
-                    Some((crate::input_space_ui::COMMAND, _)) => crate::input_space_ui::open(app).map(|_| serde_json::Value::Null),
-                    Some((id, p)) => app.run(id, p),
-                    None => Ok(serde_json::Value::Null),
-                };
-                if let Err(e) = result {
-                    app.ui.status = e;
-                    app.ui.status_error = true;
-                }
-            });
+}
+
+/// Every input of the status bar's body: the readout and the status message.
+#[derive(MemoProps)]
+struct StatusProps<'a> {
+    values: StatusValues,
+    item: StatusItem,
+    document: Option<Size>,
+    /// The active document's main canvas as its last pass showed it; a document not yet shown has no readout.
+    view: Option<CanvasView>,
+    message: Option<StatusMessage>,
+    out: Outbox<'a, StatusEvent>,
+}
+
+/// Every input of the status bar's trailing group: the render-path note, the background redraw and the job.
+#[derive(MemoProps)]
+struct TrailingProps<'a> {
+    render_path: Option<StatusMessage>,
+    redraw: Option<Progress>,
+    job: Option<Progress>,
+    out: Outbox<'a, StatusEvent>,
+}
+
+/// What a run of the status bar reports.
+enum StatusEvent {
+    /// The readout's item was picked.
+    Item(StatusItem),
+    /// The zoom field edited the view.
+    View(CanvasView),
+    /// The zoom field cut an entry to its range.
+    InvalidZoom(InvalidZoom),
+    /// The job's Cancel was clicked.
+    CancelJob,
+}
+
+/// The status bar, in the shell's status slot: the zoom readout of the active document and the latest status
+/// message, and at the far end the render-path note, the background redraw and the background jobs' progress with
+/// Cancel (#210). The body and the trailing group are a memoized view each, so a frame where neither changed replays
+/// them. The bar itself stays the slot's direct child: it fills the slot's height and centres its content there, where
+/// a memoized view around it would be moved down onto the slot row's line and clipped at the window's bottom edge.
+pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let job = crate::jobs_ui::status_job(app);
+    let values = chrome_ui::status_values(app);
+    let item = chrome_ui::status_item(&app.ui.chrome);
+    let document = app.session.active().map(|st| Size::new(st.doc.size.width as f64, st.doc.size.height as f64));
+    let view = crate::canvas::active_view(app);
+    let message =
+        (!app.ui.status.is_empty()).then(|| StatusMessage::new(app.ui.status.clone()).tone(if app.ui.status_error { Tone::Warn } else { Tone::Neutral }));
+    let render_path = chrome_ui::render_path_label(app)
+        .map(|(label, tip, command)| StatusMessage::new(label).tone(Tone::Warn).command(CommandRef::new(command)).tooltip(tip));
+    let redraw = crate::background_redraw::progress(app);
+    let progress = job.as_ref().map(|(_, progress)| progress.clone());
+    // The bar may run each group more than once in a pass (it measures the trailing group first); each run sends into
+    // its group's outbox, and the last of each kind of event applies below.
+    let (mut body_sent, mut trailing_sent) = (Vec::new(), Vec::new());
+    Bar::new("", BarKind::Status)
+        .trailing(|ui, _| {
+            let props = TrailingProps { render_path: render_path.clone(), redraw: redraw.clone(), job: progress.clone(), out: Outbox::new(&mut trailing_sent) };
+            let _ = MemoView::new("status-bar-trailing", props, trailing_view).show(ui);
+        })
+        .show(ui, |ui, _| {
+            let props = StatusProps { values: values.clone(), item, document, view, message: message.clone(), out: Outbox::new(&mut body_sent) };
+            let _ = MemoView::new("status-bar", props, body_view).show(ui);
         });
+    let (mut picked, mut edited, mut invalid_zoom, mut cancelled) = (None, None, None, false);
+    for event in body_sent.into_iter().chain(trailing_sent) {
+        match event {
+            StatusEvent::Item(item) => picked = Some(item),
+            StatusEvent::View(new) => edited = Some(new),
+            StatusEvent::InvalidZoom(invalid) => invalid_zoom = Some(invalid),
+            StatusEvent::CancelJob => cancelled = true,
+        }
+    }
+    if let Some(picked) = picked {
+        chrome_ui::set_status_item(&mut app.ui.chrome, picked);
+    }
+    if let Some(new) = edited
+        && let Some(i) = app.session.active_index()
+    {
+        let ppp = app.canvas_ppp();
+        app.ui.views[i].set_from(&new, ppp);
+    }
+    if cancelled && let Some((id, _)) = &job {
+        crate::jobs_ui::cancel(app, *id);
+    }
+    chrome_ui::zoom_alert(app, invalid_zoom);
+}
+
+/// The status bar's trailing group, in a row of its own centred down the bar's height, so its members stand on the
+/// body's line: the bar's end region lays its children out from its top, and a memoized view's content is a layout
+/// room the bar's row does not reach into (#16352).
+fn trailing_view(props: &mut TrailingProps<'_>, ui: &mut egui::Ui) {
+    let centred = ui.layout().with_cross_align(egui::Align::Center);
+    ui.with_layout(centred, |ui| Row::new().show(ui, |ui, _| trailing_members(props, ui)));
+}
+
+/// The members of the status bar's trailing group: the render-path note, the background redraw and the job.
+fn trailing_members(props: &mut TrailingProps<'_>, ui: &mut egui::Ui) {
+    if let Some(shown) = &props.render_path {
+        shown.show(ui);
+    }
+    if let Some(progress) = &props.redraw {
+        progress.widget().show(ui);
+    }
+    if let Some(progress) = &props.job
+        && progress.widget().show(ui).cancelled
+    {
+        props.out.send(StatusEvent::CancelJob);
+    }
+}
+
+/// The status bar's body, in a row of its own: a memoized view's content is a layout room the bar's row does not reach
+/// into, so without it the message would sit at the top of the bar instead of on the readout's line (#16352).
+fn body_view(props: &mut StatusProps<'_>, ui: &mut egui::Ui) {
+    Row::new().show(ui, |ui, _| body_members(props, ui));
+}
+
+/// The members of the status bar's body: the readout, or "No document", and the status message.
+fn body_members(props: &mut StatusProps<'_>, ui: &mut egui::Ui) {
+    match (props.document, props.view) {
+        (Some(size), Some(view)) => {
+            let out = StatusReadout::new(Bind::given(view), size, props.item, &props.values).show(ui);
+            if let Some(picked) = out.item {
+                props.out.send(StatusEvent::Item(picked));
+            }
+            if let Some(view) = out.view.value().copied() {
+                props.out.send(StatusEvent::View(view));
+            }
+            if let Some(invalid) = out.invalid_zoom {
+                props.out.send(StatusEvent::InvalidZoom(invalid));
+            }
+        }
+        (Some(_), None) => {}
+        (None, _) => {
+            StatusMessage::new(tl!("No document")).show(ui);
+        }
+    }
+    // A command run with no document open still reports here (#1567: File › Automate › Batch).
+    if let Some(shown) = &props.message {
+        shown.show(ui);
+    }
+}
+
+/// The status bar of a floating document window: the readout of its own document `doc` (the zoom field, then the item
+/// picked in the main status bar's menu, which picking here changes too), as the reference application's floating
+/// document windows have along their bottom (#16415). `view` is the window's canvas as its last pass showed it; a window
+/// not shown yet has an empty bar. Returns a view the zoom field set.
+pub(crate) fn document_window_status(app: &mut PhotocraftApp, ui: &mut egui::Ui, doc: usize, view: Option<CanvasView>) -> Option<CanvasView> {
+    let values = chrome_ui::status_values_of(app, doc);
+    let item = chrome_ui::status_item(&app.ui.chrome);
+    let size = app.session.documents().get(doc).map(|st| Size::new(st.doc.size.width as f64, st.doc.size.height as f64));
+    let (mut picked, mut edited, mut invalid_zoom) = (None, None, None);
+    Bar::new("", BarKind::Status).show(ui, |ui, _| {
+        if let (Some(size), Some(view)) = (size, view) {
+            let out = StatusReadout::new(Bind::given(view), size, item, &values).show(ui);
+            picked = out.item;
+            edited = out.view.value().copied();
+            invalid_zoom = out.invalid_zoom;
+        }
+    });
+    if let Some(picked) = picked {
+        chrome_ui::set_status_item(&mut app.ui.chrome, picked);
+    }
+    chrome_ui::zoom_alert(app, invalid_zoom);
+    edited
 }

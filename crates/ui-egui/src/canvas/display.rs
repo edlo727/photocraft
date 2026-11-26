@@ -1,27 +1,11 @@
 use super::strokes::live_stroke;
-use super::{Color32, Document, LayerContent, PhotocraftApp, TextureOptions};
+use super::{Document, PhotocraftApp};
+use photocraft_doc::LayerContent;
+use photocraft_engine::color_cmds::ColorExt;
 
-pub(super) fn checker(app: &mut PhotocraftApp, ctx: &egui::Context) -> egui::TextureId {
-    // Preferences › Transparency & Gamut colours (the texture is rebuilt when they change).
-    let [ca, cb] = app.session.prefs().transparency_and_gamut.colors();
-    if app.prefs_rt.checker_key != Some([ca, cb]) {
-        app.prefs_rt.checker_key = Some([ca, cb]);
-        app.checker = None;
-    }
-    app.checker
-        .get_or_insert_with(|| {
-            let (a, b) = (Color32::from_rgb(ca[0], ca[1], ca[2]), Color32::from_rgb(cb[0], cb[1], cb[2]));
-            let img = egui::ColorImage::new([2, 2], vec![a, b, b, a]);
-            let opts = TextureOptions {
-                magnification: egui::TextureFilter::Nearest,
-                minification: egui::TextureFilter::Nearest,
-                wrap_mode: egui::TextureWrapMode::Repeat,
-                mipmap_mode: None,
-            };
-            ctx.load_texture("checker", img, opts)
-        })
-        .id()
-}
+/// The gradient a tool proposes this pass, shown over the document before it is committed: the layer it fills and the
+/// fill (`gradient_ui::live_overlay::show`'s answer).
+pub(crate) type LiveProposal<'a> = Option<&'a (photocraft_doc::LayerId, photocraft_doc::Fill)>;
 
 fn buffer_to_image(buf: &photocraft_compose::Buffer) -> egui::ColorImage {
     // `buf.to_rgba8()` then `color_image`, fused: one parallel pass, no intermediate image.
@@ -81,7 +65,7 @@ pub(crate) fn canvas_display(
     doc: &Document,
     display: Option<u32>,
 ) -> (Option<std::sync::Arc<photocraft_engine::display_color::CanvasDisplay>>, u64) {
-    match app.session.color.canvas_display_for(doc, display.or(app.session.color.main_display)) {
+    match app.session.color().canvas_display_for(doc, display.or(app.session.color().main_display)) {
         Ok(d) => {
             let k = d.key ^ ink_preview_key(doc);
             (Some(d), k)
@@ -117,8 +101,14 @@ pub(crate) fn cache_key(doc: photocraft_doc::DocId, display: Option<u32>) -> (ph
 /// `app.canvases` output of the GPU canvas state (one texture per document for all displays).
 pub(crate) const GPU_OUTPUT: u32 = u32::MAX;
 
-/// The document to render: the committed one, or a clone with the live adjustment preview applied.
+/// The document to render: the committed one, or a clone with the live adjustment preview applied. It shows no
+/// proposed gradient: only a canvas picture does ([`display_doc_live`]).
 pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Arc<Document>, u64) {
+    display_doc_live(app, idx, None)
+}
+
+/// [`display_doc`] with the gradient `live` a tool proposes this pass. Nothing is kept for the next pass.
+pub(crate) fn display_doc_live(app: &mut PhotocraftApp, idx: usize, live: LiveProposal<'_>) -> (std::sync::Arc<Document>, u64) {
     if let Some(shown) = crate::frame_tool::display_doc(app, idx) {
         return shown;
     }
@@ -150,9 +140,6 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Ar
     if let Some(shown) = crate::type_box_preview::display_doc(app, idx) {
         return shown;
     }
-    // Vanishing Point's strokes over the document as it is now (the Layers panel may have
-    // changed it since the options bar synced them this frame).
-    crate::vp_ui::sync_preview(app);
     // Puppet / Perspective Warp previews hide the layer they draw on a mesh.
     if let Some(shown) = crate::distort_ui::display_doc(app, idx) {
         return shown;
@@ -162,7 +149,8 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Ar
         return shown;
     }
     // Gradient tool (live) drag, or a stop dragged in the Properties panel.
-    if let Some(shown) = crate::gradient_ui::display_doc(app, idx) {
+    // PLAN: assumed `gradient_ui::display_doc(app, idx, live: LiveProposal<'_>)` (tools-w44); the tree still has the two-argument form
+    if let Some(shown) = crate::gradient_ui::display_doc(app, idx, live) {
         return shown;
     }
     // Move tool drag: the moving layers at the pointer.
@@ -198,30 +186,12 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Ar
     {
         return (pv.doc.clone(), crate::transform_tool::preview_key(pv.session));
     }
-    // Layer Style dialog: show its effects live (Cancel just drops the preview).
-    let style = app.ui.dialogs.iter().find(|d| d.kind == crate::state::DialogKind::LayerStyle);
-    // The Preview checkbox off shows the document as it was when the dialog opened;
-    // edits still land in the dialog state and OK applies them whatever it says.
-    let preview_on = style.and_then(|d| d.fields.get("preview")).and_then(serde_json::Value::as_bool).unwrap_or(true);
-    if style.is_none() || !preview_on {
-        app.style_preview = None;
+    // Layer Style dialog: show its effects live (Cancel just drops the preview). Before the steps below, which build
+    // from the committed document and would hide it.
+    if let Some(shown) = crate::layer_style::display_doc(app, idx) {
+        return shown;
     }
-    if let Some(d) = style.filter(|_| preview_on)
-        && app.session.active_index() == Some(idx)
-    {
-        let fields = crate::layer_style::color_picker::preview_fields(app, d.id, &d.fields);
-        let key = (crate::layer_style::preview_hash(&fields) ^ st.revision.wrapping_mul(0x9e37_79b9_7f4a_7c15)) | 1 << 63;
-        if app.style_preview.as_ref().map(|p| p.0) != Some(key) {
-            let shown = crate::layer_style::preview_document(&st.doc, &app.session.patterns, &fields).map(std::sync::Arc::new);
-            if let Err(error) = &shown {
-                log::warn!("Layer Style preview: {error}");
-            }
-            app.style_preview = Some((key, shown));
-        }
-        if let Some((_, Ok(doc))) = &app.style_preview {
-            return (doc.clone(), key);
-        }
-    }
+    let st = &app.session.documents()[idx];
     let revision = st.revision;
     let snapshot = st.doc.clone();
     if let Some((layer, params)) = app.live_adjust.clone()
@@ -281,33 +251,11 @@ const DISPLAY_LUT: usize = 33;
 /// `doc`'s colour management: document → monitor profile and View › Proof Colors / Gamut
 /// Warning (the 32-bit preview is applied by the canvas shader, see [`hdr_preview`]). Returns the canvas `display` mode (0 none — the identity, e.g. sRGB on
 /// an sRGB monitor —, 1 LUT, 2 LUT + gamut warning, 3 matrix/shaper).
-pub(crate) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Document, key: u64, display: Option<u32>) -> u8 {
+pub(super) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Document, key: u64, display: Option<u32>) -> u8 {
     let Some(gpu) = app.gpu.clone() else { return 0 };
     let output = display.unwrap_or(0);
-    // View › OCIO Viewer: the display / view LUT replaces the ICC display transform (mode 4).
-    if app.session.color.ocio_viewer(doc.id).enabled {
-        let path = app.session.prefs().file_handling.ocio_config.clone();
-        let sig = photocraft_engine::ocio_viewer::signature(&app.session.color, doc, &path) ^ 0x4f43_494f_5649_4557;
-        if let Some((s, mode)) = gpu.display_lut_signature(key, output)
-            && s == sig
-        {
-            return mode;
-        }
-        match photocraft_engine::ocio_viewer::gpu_viewer_lut(&app.session.color, doc, &path) {
-            Ok(Some((bytes, _))) => {
-                gpu.set_display_lut(key, output, photocraft_engine::ocio_viewer::VIEWER_LUT as u32, Some(&bytes));
-                gpu.cache_display_lut_signature(key, output, sig, 4);
-                return 4;
-            }
-            Ok(None) => {}
-            Err(e) => {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
-            }
-        }
-    }
     // Rebuild only when anything feeding the LUT changes.
-    let sig = app.session.color.display_signature_for(doc, display);
+    let sig = app.session.color().display_signature_for(doc, display);
     if let Some((s, mode)) = gpu.display_lut_signature(key, output)
         && s == sig
     {
@@ -315,13 +263,13 @@ pub(crate) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Do
     }
     // Keep the curve/matrix/curve stages separate: interpolating a finished display
     // transform on a 33³ lattice crushes shadows when the monitor curve is steep near zero.
-    if let Ok(Some(shaper)) = app.session.color.gpu_canvas_matrix_shaper_for(doc, display) {
+    if let Ok(Some(shaper)) = app.session.color().gpu_canvas_matrix_shaper_for(doc, display) {
         gpu.set_display_matrix_shaper(key, output, &shaper);
         gpu.cache_display_lut_signature(key, output, sig, 3);
         return 3;
     }
-    let gamut = app.session.color.proof(doc.id).gamut_warning;
-    let mode = match app.session.color.gpu_canvas_lut_for(doc, DISPLAY_LUT, display) {
+    let gamut = app.session.color().proof(doc.id).gamut_warning;
+    let mode = match app.session.color().gpu_canvas_lut_for(doc, DISPLAY_LUT, display) {
         Ok(Some(bytes)) => {
             gpu.set_display_lut(key, output, DISPLAY_LUT as u32, Some(&bytes));
             if gamut { 2 } else { 1 }
@@ -342,6 +290,6 @@ pub(crate) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Do
 }
 
 /// View › 32-bit Preview Options for the GPU canvas shader: (exposure, gamma) when active.
-pub(crate) fn hdr_preview(app: &PhotocraftApp, doc: &photocraft_doc::Document) -> Option<[f32; 2]> {
-    app.session.color.hdr_preview(doc).map(|h| [h.exposure, h.gamma])
+pub(super) fn hdr_preview(app: &PhotocraftApp, doc: &photocraft_doc::Document) -> Option<[f32; 2]> {
+    app.session.color().hdr_preview(doc).map(|h| [h.exposure, h.gamma])
 }

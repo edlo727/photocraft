@@ -11,13 +11,10 @@
 //! render-pass blit chain. Documents larger than the device's maximum texture size are split
 //! into tiles.
 //!
-//! Per frame the shader draws, in *device pixels*:
-//! - a soft analytic drop shadow around the document on the pasteboard (erf-blurred box),
-//! - a transparency checkerboard (8 pt squares, grays 255/204, the same size at every zoom)
-//!   under the document, anchored to the document's top-left corner so it moves with the image,
-//! - the document itself, sampled trilinearly when zoomed out, bilinearly between 1× and 2×, and
-//!   with an anti-aliased "sharp nearest" filter at integer scales and ≥ 2×,
-//! - a one-device-pixel pixel grid above 500% zoom, over pixels with content only.
+//! Per frame the shader draws, in *device pixels*, the document's pixels alone, premultiplied: sampled trilinearly
+//! when zoomed out, bilinearly between 1× and 2×, and with an anti-aliased "sharp nearest" filter at integer scales
+//! and ≥ 2×. The framework canvas's `RasterDisplay` draws the checkerboard under them and the edge around them, and
+//! its pixel grid draws over them.
 //!
 //! GPU resources live in the renderer's `callback_resources` type map; the per-frame callback only
 //! carries plain view parameters, so it is `Send + Sync` on every target (including wasm).
@@ -47,7 +44,6 @@ mod residency;
 mod resources;
 mod setup;
 mod shaders;
-mod stroke_overlay;
 mod texels;
 
 #[cfg(all(test, windows))]
@@ -55,9 +51,8 @@ use budget::detect_video_memory;
 #[cfg(all(test, target_os = "linux"))]
 use budget::nvidia_video_memory;
 pub use budget::{
-    COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget,
-    canvas_texture_bytes, composite_cache_cap, efficient_canvas_budget, efficient_memory_budget, forced_canvas_budget, forced_memory_budget,
-    memory_budget, physical_memory, profile_budgets, video_memory, vram_reserve, vram_share,
+    COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget, canvas_texture_bytes,
+    memory_budget, physical_memory, video_memory, vram_share,
 };
 #[cfg(test)]
 use budget::{NVIDIA_VENDOR, bounded_output, drm_video_memory, parse_nvidia_smi};
@@ -94,24 +89,13 @@ const WHOLE_MIP_SIDE: u32 = 128;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Canvas texture format of high-bit documents (see [`GpuCanvas::format_for`]).
 const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Formerly a fixed cap on high-bit documents given an `Rgba16Float` canvas texture. The float
-/// canvas is now limited by the canvas memory budget alone ([`canvas_budget`], sized from the
-/// card's memory and the Performance settings), so a 16K × 8K 32-bit plate (about 1.3 GB with
-/// mips) keeps its values above 1.0 for the viewer's exposure on any card with room for it.
-/// Kept for callers; no longer consulted. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas
-/// off, `=1` ignores the budget.
+/// Largest high-bit document (in pixels) given an `Rgba16Float` canvas texture: 100 MP is
+/// 800 MB at level 0, about 1.07 GB with mips (twice the `Rgba8Unorm` cost). Bigger 16/32-bit
+/// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
+/// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
-/// View › Float Display for Large Documents. Since the VFX merge the float canvas has no pixel
-/// cap (only the canvas memory budget), so big 32-bit HDR panoramas already get `Rgba16Float`;
-/// the setting is kept so saved preferences and the menu still work.
-static FLOAT_LARGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Set [`FLOAT_LARGE`]; returns whether it changed.
-pub fn set_float_large(on: bool) -> bool {
-    FLOAT_LARGE.swap(on, std::sync::atomic::Ordering::Relaxed) != on
-}
-const VIEW_UNIFORM_SIZE: u64 = 176;
-const VIEW_FLOATS: usize = 44;
+const VIEW_UNIFORM_SIZE: u64 = 128;
+const VIEW_FLOATS: usize = 32;
 const TILE_UNIFORM_SIZE: u64 = 32;
 
 /// Whether this view can use the GPU canvas. Flip and non-square pixel aspect correction are
@@ -134,10 +118,6 @@ pub struct ViewParams {
     /// Camera rotation in radians, clockwise in Y-down screen space. Rotate around [`Self::center`]
     /// before sampling. Flip stays on the CPU path.
     pub rotation: f32,
-    /// Draw the drop shadow on the pasteboard.
-    pub shadow: bool,
-    /// Draw the pixel grid at high zoom.
-    pub pixel_grid: bool,
     /// Distinguishes views painted in the same frame (main canvas, extra windows).
     pub view_key: u64,
     /// Display transform: 0 none, 1 the document's display LUT (document → monitor profile,
@@ -149,39 +129,6 @@ pub struct ViewParams {
     /// before the display LUT; `None` when off. The display LUT must then leave it out
     /// (`ColorState::gpu_canvas_lut`).
     pub hdr: Option<[f32; 2]>,
-    /// View › Viewer Channel (`photocraft_engine::proof_sim::ViewerChannel::code`): 0 RGB, 1 R,
-    /// 2 G, 3 B, 4 A, 5 luminance, each shown as grey. Display only.
-    pub channel: u8,
-    /// Where this draw puts the document, in document pixels from its own place: `[0, 0]` for the
-    /// document, a whole number of widths and heights for a View › Pattern Preview copy (#1067).
-    /// A copy samples the same texture, so nothing is composited again.
-    pub offset: [f32; 2],
-    /// View › Equirectangular Live Projection: the document is a latlong panorama seen through a
-    /// perspective camera, `[yaw, pitch, vertical fov]` in degrees (live_projection.rs). `zoom`,
-    /// `center` and `rotation` are then unused.
-    pub projection: Option<[f32; 3]>,
-    /// View › Level Panorama preview: the view samples the latlong along this unit quaternion
-    /// `[x, y, z, w]` applied to each view direction (the inverse of the level rotation).
-    pub projection_rot: Option<[f32; 4]>,
-}
-
-/// Mip level the live projection pass (`fs_proj`, `proj_lod`) samples for a device pixel at
-/// view-plane offset (`dx`, `dy`) (`k` = view-plane units per device pixel) and latitude `lat`
-/// (radians) of a `size` equirect document. A pixel's angular size is `k / (1 + r²)` radially
-/// and `k / √(1 + r²)` across, so off-centre pixels cover *less* of the sphere; the larger
-/// (across) one is used. Horizontal stretch toward the poles only counts within ~2° of them, and
-/// the level is biased half a step sharp. 0 = full resolution.
-pub fn projection_lod(k: f32, dx: f32, dy: f32, lat: f32, size: [f32; 2]) -> f32 {
-    use std::f32::consts::PI;
-    let r2 = dx * dx + dy * dy;
-    let ang = k / (1.0 + r2).sqrt();
-    let along_lon = ang * size[1] / PI;
-    let c = lat.cos().max(0.0005);
-    let along_lat = ang * size[0] / (2.0 * PI) / c;
-    let t = ((0.035 - c) / 0.035).clamp(0.0, 1.0);
-    let near_pole = t * t * (3.0 - 2.0 * t);
-    let fp = along_lon.max(along_lon + (along_lat * 0.25 - along_lon) * near_pole);
-    (fp.max(1e-6).log2() - 0.5).max(0.0)
 }
 
 /// When high-bit documents get an `Rgba16Float` canvas texture.
@@ -260,14 +207,11 @@ impl GpuCanvas {
         };
         // Device loss and uncaptured errors mark this flag instead of panicking (#243).
         let health = photocraft_gpu::DeviceHealth::watch(&rs.device);
-        // Large Brush Mode builds pen-pressure opacity exactly where the GPU can (compute pass).
-        let exact = stroke_overlay::exact_dabs_supported(&rs.adapter);
-        let mut res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off, exact);
+        let mut res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off);
         res.health = health.clone();
         let info = rs.adapter.get_info();
         res.separate_mip_targets = separate_mip_targets(info.backend, info.vendor, std::env::var("PHOTOCRAFT_SEPARATE_MIPS").ok().as_deref());
         let vram = video_memory(&info);
-        res.stroke.set_card(vram);
         res.canvas_budget.store(canvas_budget(physical_memory(), vram), Ordering::Relaxed);
         let budget = res.canvas_budget.clone();
         rs.renderer.write().callback_resources.insert(res);
@@ -405,21 +349,22 @@ impl GpuCanvas {
     }
 
     /// The canvas texture format for a document of `depth` and `size`: `Rgba16Float` for 16/32-bit
-    /// documents when the adapter supports it and their float textures fit the canvas budget,
-    /// else `Rgba8Unorm`.
+    /// documents when the adapter supports it and the document fits [`F16_BUDGET_PX`], else
+    /// `Rgba8Unorm`.
     /// The device's largest 2D texture side (egui textures can use it too).
     pub fn max_texture_side(&self) -> usize {
         self.rs.device.limits().max_texture_dimension_2d as usize
     }
 
     pub fn format_for(&self, depth: photocraft_doc::SampleType, size: [u32; 2]) -> wgpu::TextureFormat {
+        let px = size[0] as u64 * size[1] as u64;
         let high = match self.high {
             HighPolicy::Off => false,
-            // Within the canvas budget: a high-bit canvas the card can't hold as floats stays on
-            // the GPU as `Rgba8Unorm` rather than falling back to the CPU canvas. No fixed pixel
-            // cap: an 8-bit canvas clips at 1.0, so the viewer's exposure couldn't bring a
-            // 32-bit plate's highlights (the sun) back down.
-            HighPolicy::Budget => canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed),
+            // Within the canvas budget too: a 16-bit canvas a small card can't hold as floats
+            // stays on the GPU as `Rgba8Unorm` rather than falling back to the CPU canvas.
+            HighPolicy::Budget => {
+                px <= F16_BUDGET_PX && canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed)
+            }
             HighPolicy::Always => true,
         };
         if high && depth != photocraft_doc::SampleType::U8 { FORMAT_HIGH } else { FORMAT }
@@ -444,15 +389,6 @@ impl GpuCanvas {
         let mut r = self.rs.renderer.write();
         if let Some(res) = r.callback_resources.get_mut::<Resources>() {
             res.compositor_budget = Some(bytes);
-        }
-    }
-
-    /// Rendering Mode › GPU (always): keep full and large refreshes on the GPU even when their
-    /// layer pages are over the memory budget (the compositor evicts and re-uploads pages).
-    pub fn set_force_gpu(&self, on: bool) {
-        let mut r = self.rs.renderer.write();
-        if let Some(res) = r.callback_resources.get_mut::<Resources>() {
-            res.force_gpu = on;
         }
     }
 
@@ -498,17 +434,6 @@ impl GpuCanvas {
         }
         if let Some(res) = self.rs.renderer.write().callback_resources.get_mut::<Resources>() {
             res.residency.publish(shown);
-        }
-    }
-
-    /// Act as if the driver couldn't build the compositor's pipelines (the DX12 FXC X3507 case,
-    /// #8733): every later refresh goes to the CPU compositor with `msg` as the reason.
-    #[cfg(test)]
-    pub(crate) fn fail_compositor(&self, msg: &str) {
-        let mut r = self.rs.renderer.write();
-        if let Some(res) = r.callback_resources.get_mut::<Resources>() {
-            res.compositor = None;
-            res.compositor_failed = Some(photocraft_gpu::Unsupported(msg.into()));
         }
     }
 
@@ -563,48 +488,6 @@ impl GpuCanvas {
         CpuReason::Unsupported(e.0)
     }
 
-    /// Refresh `band` of document `key` with only the changed layer tiles meeting it uploaded:
-    /// the rest of a big edit stays as the GPU held it until its own band (a Large Brush Mode
-    /// stroke lands a band of rows per frame, its overlay covering what hasn't landed yet).
-    /// Never deferred to background blocks.
-    pub fn refresh_band(
-        &self,
-        key: u64,
-        doc: &photocraft_doc::Document,
-        band: photocraft_geom::Rect,
-        display: Option<&photocraft_engine::display_color::CanvasDisplay>,
-    ) -> Refresh {
-        let set = |region: Option<photocraft_geom::Rect>| {
-            let mut r = self.rs.renderer.write();
-            if let Some(res) = r.callback_resources.get_mut::<Resources>() {
-                res.upload_region = region;
-            }
-        };
-        set(Some(band));
-        let r = self.refresh_with(key, doc, Some(band), display, false);
-        set(None);
-        r
-    }
-
-    /// The most the compositor's lower-stack cache may hold (Performance Mode: 512 MiB, 1.5 GiB or
-    /// 4 GiB; see `photocraft_gpu::Compositor::set_composite_cache_cap`).
-    pub fn set_composite_cache_cap(&self, bytes: u64) {
-        let mut r = self.rs.renderer.write();
-        if let Some(res) = r.callback_resources.get_mut::<Resources>() {
-            if res.compositor_cache_cap == Some(bytes) {
-                return;
-            }
-            res.compositor_cache_cap = Some(bytes);
-            let budget = res.compositor_budget;
-            if let Some(comp) = &mut res.compositor {
-                comp.set_composite_cache_cap(bytes);
-                if let Some(b) = budget {
-                    comp.set_memory_budget(b);
-                }
-            }
-        }
-    }
-
     /// Cap lower-stack composite reuse; zero disables it for profiling the uncached path.
     pub fn set_composite_cache_budget(&self, bytes: u64) {
         let mut r = self.rs.renderer.write();
@@ -653,7 +536,7 @@ impl GpuCanvas {
             comp.set_memory_budget(b);
         }
         let needed = comp.working_set(doc, doc.bounds());
-        let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, true), forced: res.force_gpu };
+        let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, true) };
         res.layer_fit = Some(fit);
         Some(fit)
     }
@@ -665,7 +548,7 @@ impl GpuCanvas {
         r.callback_resources.get::<Resources>()?.layer_fit
     }
 
-    /// Set the checkerboard and gamut warning colours.
+    /// Set the gamut warning colours.
     pub fn set_style(&self, style: CanvasStyle) {
         let mut r = self.rs.renderer.write();
         if let Some(res) = r.callback_resources.get_mut::<Resources>() {
@@ -828,9 +711,6 @@ impl GpuCanvas {
             },
         };
         comp.set_health(self.health.clone());
-        if let Some(cap) = res.compositor_cache_cap {
-            comp.set_composite_cache_cap(cap);
-        }
         // Measured, not waited for: the timestamps come back a frame or two later.
         comp.measure_gpu_time(device, queue);
         if let Some(b) = res.compositor_budget {
@@ -840,9 +720,6 @@ impl GpuCanvas {
             comp.set_composite_cache_budget(b);
         }
         comp.set_focus(res.compositor_focus);
-        comp.set_upload_region(res.upload_region);
-        // Large Brush Mode strokes painted into their layers, in their place in the stack.
-        comp.set_live_paint(res.stroke.live_paint(doc.id.0));
         let key = doc.id.0;
         let format = self.format_for(doc.depth, size);
         let fresh = res.docs.get(&key).is_none_or(|d| d.size != size || d.format != format);
@@ -859,7 +736,7 @@ impl GpuCanvas {
         let large = region.width() as u64 * region.height() as u64 >= DEFER_PX;
         if region == doc.bounds() || large {
             let needed = comp.working_set(doc, region);
-            let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, region == doc.bounds()), forced: res.force_gpu };
+            let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, region == doc.bounds()) };
             res.layer_fit = Some(fit);
             if !fit.fits() {
                 res.compositor = Some(comp);
@@ -941,17 +818,6 @@ impl GpuCanvas {
         } else if fresh {
             res.docs.remove(&key);
         }
-        // A stroke painted into its layer that the GPU memory budget couldn't hold a copy of the
-        // layer for: laid over the canvas instead, from this frame (no out-of-memory on a
-        // smaller card).
-        if comp.live_over_budget() {
-            res.stroke.lay_over_canvas(key, queue);
-        }
-        let held = comp.resident_bytes() + comp.live_bytes();
-        let result = result.map(|mut s| {
-            s.layer_bytes = held;
-            s
-        });
         res.compositor = Some(comp);
         result
     }
@@ -1013,14 +879,9 @@ impl GpuCanvas {
             Ok(stats) => {
                 out.kind = if damage.is_some() { "gpu-rect" } else { "gpu-full" };
                 out.px = region.width() as u64 * region.height() as u64;
-                // Encoding and submitting only: the GPU is still running this work. Converting
-                // and staging layer tiles is the upload part of it.
-                out.upload_ms = stats.sync_ms;
-                out.composite_ms = (now_ms() - t0 - stats.sync_ms).max(0.0);
+                // Encoding and submitting only: the GPU is still running this work.
+                out.composite_ms = now_ms() - t0;
                 out.uploads = stats.tiles_uploaded as u64;
-                out.ready = stats.tiles_ready as u64;
-                out.evicted = stats.evicted as u64;
-                out.layer_mb = stats.layer_bytes >> 20;
                 out.gpu = stats.gpu_time;
                 return out;
             }
@@ -1178,7 +1039,7 @@ impl GpuCanvas {
 
     /// Set a separately sampled curve/matrix/curve display transform. CMS validates this
     /// representation and provides bounded tables; no profile interpretation lives in the UI.
-    pub fn set_display_matrix_shaper(&self, doc: u64, output: u32, shaper: &craft_cms::GpuMatrixShaper) {
+    pub fn set_display_matrix_shaper(&self, doc: u64, output: u32, shaper: &craft::cms::GpuMatrixShaper) {
         if !self.health.is_ok() {
             return;
         }
@@ -1246,10 +1107,10 @@ impl GpuCanvas {
 }
 
 #[cfg(test)]
-mod mip_tests;
+mod mip_gpu_tests;
 
 #[cfg(test)]
-mod sharp_tests;
+mod sharp_gpu_tests;
 
 #[cfg(test)]
 mod tests;
