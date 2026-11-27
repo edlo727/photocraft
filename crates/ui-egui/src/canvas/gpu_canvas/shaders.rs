@@ -8,6 +8,9 @@ struct View {
     f: vec4<f32>, // unused rgb, 32-bit preview gain (2^exposure; 0 = off)
     g: vec4<f32>, // gamut warning rgb, 32-bit preview 1 / gamma
     h: vec4<f32>, // cos, sin, center_doc_x, center_doc_y
+    i: vec4<f32>, // unused, Level Panorama quaternion x, y, z (Projection Edition)
+    j: vec4<f32>, // live projection: on (1), yaw, pitch (radians), view-plane units per device px
+    k: vec4<f32>, // live projection: view centre x, y (device px), Level Panorama quaternion w, on (1)
 };
 struct Tile { r: vec4<f32>, core: vec4<f32> }; // x, y, w, h in doc px; drawn x0, y0, x1, y1
 
@@ -124,6 +127,16 @@ fn fs_tile(in: VOut) -> @location(0) vec4<f32> {
         let f = clamp((tt - i - 0.5) * (scale / per) + 0.5, vec2(0.0), vec2(1.0));
         col = textureSampleLevel(tex, samp, (i + 0.5 + f) / texels, 0.0);
     }
+    let shown = display_col(col);
+    // Document pixels only, premultiplied: the canvas draws the checkerboard under them and the pixel grid over them.
+    if (shown.a <= 0.0) { discard; }
+    return shown;
+}
+
+// The texture value through View › 32-bit Preview Options and the display transform, premultiplied
+// for the canvas (alpha 0: nothing to draw). Shared by `fs_tile` and the live projection's `fs_proj`.
+fn display_col(sampled: vec4<f32>) -> vec4<f32> {
+    var col = sampled;
     if (view.f.w > 0.0 && col.a > 0.0) {
         // View › 32-bit Preview Options: exposure and gamma in linear light on the sRGB-encoded
         // texture value, before the display LUT. A float canvas keeps values above 1.0, so they
@@ -146,13 +159,73 @@ fn fs_tile(in: VOut) -> @location(0) vec4<f32> {
         }
         col = vec4(shown * col.a, col.a);
     }
-    // Document pixels only, premultiplied: the canvas draws the checkerboard under them and the pixel grid over them.
-    if (col.a <= 0.0) { discard; }
+    if (col.a <= 0.0) { return vec4(0.0); }
     var rgb = col.rgb;
     if (view.d.w > 0.5) {
         rgb = srgb_to_linear(rgb / col.a) * col.a;
     }
     return vec4(rgb, col.a);
+}
+
+// --- live projection (Projection Edition) -----------------------------------------------------
+
+@vertex
+fn vs_proj(@builtin(vertex_index) vi: u32) -> VOut {
+    // The whole screen; the scissor keeps it to the canvas.
+    let c = corner(vi) * 2.0 - 1.0;
+    return VOut(vec4(c.x, c.y, 0.0, 1.0));
+}
+
+const PI: f32 = 3.14159265358979;
+
+// Mirror of `projection_lod` (Rust, tested): the mip level of one device pixel's footprint.
+fn proj_lod(k: f32, dx: f32, dy: f32, lat: f32, size_doc: vec2<f32>) -> f32 {
+    let r2 = dx * dx + dy * dy;
+    let ang = k / sqrt(1.0 + r2);
+    let along_lon = ang * size_doc.y / PI;
+    let c = max(cos(lat), 0.0005);
+    let along_lat = ang * size_doc.x / (2.0 * PI) / c;
+    let near_pole = 1.0 - smoothstep(0.0, 0.035, c);
+    let fp = max(along_lon, mix(along_lon, along_lat * 0.25, near_pole));
+    return max(log2(max(fp, 1e-6)) - 0.5, 0.0);
+}
+
+@fragment
+fn fs_proj(in: VOut) -> @location(0) vec4<f32> {
+    // engine::equirect::ViewProjection::view_to_dir, then dir_to_equirect.
+    let k = view.j.w;
+    let dx = (in.pos.x - view.k.x) * k;
+    let dy = -(in.pos.y - view.k.y) * k;
+    let sy = sin(view.j.y);
+    let cy = cos(view.j.y);
+    let sp = sin(view.j.z);
+    let cp = cos(view.j.z);
+    let f = vec3(cp * sy, sp, cp * cy);
+    let r = vec3(cy, 0.0, -sy);
+    let u = vec3(-sp * sy, cp, -sp * cy);
+    var dir = normalize(f + dx * r + dy * u);
+    if (view.k.w > 0.5) {
+        // View › Level Panorama preview: look up the latlong along the turned direction.
+        let q = view.i.yzw;
+        dir = dir + 2.0 * cross(q, cross(q, dir) + view.k.z * dir);
+    }
+    let lon = atan2(dir.x, dir.z);
+    let lat = asin(clamp(dir.y, -1.0, 1.0));
+    let size_doc = view.b.zw;
+    var d = vec2((lon / (2.0 * PI) + 0.5) * size_doc.x, (0.5 - lat / PI) * size_doc.y);
+    d.x = d.x - floor(d.x / size_doc.x) * size_doc.x;
+    d.y = clamp(d.y, 0.0, size_doc.y - 0.001);
+    // A viewport page's apron is only sampled; its neighbour draws those pixels.
+    if (any(d < tile.core.xy) || any(d >= tile.core.zw)) { discard; }
+    let t = d - tile.r.xy;
+    let size = tile.r.zw;
+    if (any(t < vec2(0.0)) || any(t >= size)) {
+        discard;
+    }
+    let lod = proj_lod(k, dx, dy, lat, size_doc);
+    let shown = display_col(textureSampleLevel(tex, samp, t / size, lod));
+    if (shown.a <= 0.0) { discard; }
+    return shown;
 }
 "#;
 

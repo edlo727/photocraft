@@ -739,6 +739,11 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
     (&["View"], "---", None, "---"),
     (&["View"], "Pattern Preview", None, "view.patternPreview"),
     (&["View"], "Pixel Art Preview", None, "view.pixelArtPreview"),
+    // Projection Edition (live_projection*.rs).
+    (&["View"], "Equirectangular Live Projection", Some("Cmd+Alt+Shift+J"), "view.equirectLiveProjection"),
+    (&["View"], "Export Projection View…", None, "view.exportProjectionView"),
+    (&["View"], "Level Panorama…", None, "view.levelPanorama"),
+    (&["View"], "Projection Brush Size in Document Pixels", None, "view.projectionBrushDocumentPixels"),
     (&["Window", "Arrange"], "Tile All Vertically", None, "window.arrange.tileAllVertically"),
     (&["Window", "Arrange"], "Tile All Horizontally", None, "window.arrange.tileAllHorizontally"),
     (&["Window", "Arrange"], "2-up Vertical", None, "window.arrange.twoUpVertical"),

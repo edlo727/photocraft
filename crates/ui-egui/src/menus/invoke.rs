@@ -123,6 +123,10 @@ fn invoke_early_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str,
         crate::paint_mouse::sync_tool_brush(app);
         return Some(Ok(json!({"tool": tool})));
     }
+    // Projection Edition: Paste and Free Transform in View › Equirectangular Live Projection.
+    if let Some(r) = crate::live_projection_xform::intercept(app, ctx, id, params) {
+        return Some(r);
+    }
     if id == "layer.frame.convert" && params.as_object().is_none_or(|o| o.is_empty()) {
         return Some(frame_convert_dialog(app, id));
     }

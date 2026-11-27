@@ -94,8 +94,9 @@ const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
 /// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
-const VIEW_UNIFORM_SIZE: u64 = 128;
-const VIEW_FLOATS: usize = 32;
+// Projection Edition: 12 more floats (`i`, `j`, `k`) for the live projection camera.
+const VIEW_UNIFORM_SIZE: u64 = 176;
+const VIEW_FLOATS: usize = 44;
 const TILE_UNIFORM_SIZE: u64 = 32;
 
 /// Whether this view can use the GPU canvas. Flip and non-square pixel aspect correction are
@@ -129,6 +130,13 @@ pub struct ViewParams {
     /// before the display LUT; `None` when off. The display LUT must then leave it out
     /// (`ColorState::gpu_canvas_lut`).
     pub hdr: Option<[f32; 2]>,
+    /// Projection Edition, View › Equirectangular Live Projection: the view shows the latlong
+    /// document through a perspective camera, `[yaw, pitch, vertical fov]` in degrees
+    /// (live_projection.rs). `zoom`, `center` and `rotation` are then unused.
+    pub projection: Option<[f32; 3]>,
+    /// View › Level Panorama preview: the unit quaternion `[x, y, z, w]` the projection view looks
+    /// up the latlong through (live_projection_level.rs).
+    pub projection_rot: Option<[f32; 4]>,
 }
 
 /// When high-bit documents get an `Rgba16Float` canvas texture.

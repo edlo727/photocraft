@@ -127,7 +127,8 @@ pub fn draw(app: &PhotocraftApp, ctx: &egui::Context, painter: &egui::Painter, r
     // active (or Direct Selection / the Pen with Ctrl), and View › Show › Target Path is on.
     let path_tool = matches!(tool, Tool::Pen | Tool::FreeformPen | Tool::CurvaturePen | Tool::PathSelection)
         || crate::vector_ui::is_shape_tool(tool)
-        || crate::direct_select::shows(app, ctx.input(|i| i.modifiers));
+        || matches!(tool, Tool::DirectSelection | Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint)
+        || (matches!(tool, Tool::Pen | Tool::FreeformPen | Tool::CurvaturePen) && ctx.input(|i| i.modifiers.command));
     let show = live.is_some() || (path_tool && app.ui.view.shows(app.ui.view.show.target_path));
     if show
         && let Some(st) = app.session.documents().get(idx)

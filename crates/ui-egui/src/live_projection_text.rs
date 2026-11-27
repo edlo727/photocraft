@@ -42,7 +42,7 @@ pub(crate) fn commit_text(app: &mut PhotocraftApp, ctx: &egui::Context, cam: &Pr
     if t.text.trim().is_empty() {
         return;
     }
-    let params = crate::type_tool::point_text_params(app, t.at[0], t.at[1], &t.text);
+    let params = crate::type_tool::projection_text_params(app, t.at[0], t.at[1], &t.text);
     run(app, json!({"command": "type.create", "params": params, "projection": view_json(cam, vp)}));
 }
 
@@ -118,7 +118,7 @@ pub fn tool(
     let m = ctx.input(|i| i.modifiers);
     if response.drag_stopped() {
         ctx.data_mut(|d| d.remove::<[f64; 2]>(id));
-        if let Some(params) = crate::vector_ui::shape_params(app, tool, start, end, m) {
+        if let Some(params) = crate::vector_ui::shapes::projection_params(app, tool, start, end, m.shift) {
             run(app, json!({"command": "shape.create", "params": params, "projection": view_json(cam, vp)}));
         }
         return;

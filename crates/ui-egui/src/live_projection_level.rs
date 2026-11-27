@@ -304,18 +304,14 @@ fn export_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
         {
             let name = app.session.documents().get(st.doc).map_or("view".to_string(), |d| d.doc.name.clone());
             let stem = std::path::Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("view").to_string();
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("PNG", &["png"])
-                .add_filter("TIFF", &["tif", "tiff"])
-                .add_filter("OpenEXR", &["exr"])
-                .set_file_name(format!("{stem}_view.png"))
-                .save_file()
-            {
-                let mut path = path;
-                if path.extension().is_none() {
-                    path.set_extension("png");
-                }
-                export(app, ctx, st.doc, &path.to_string_lossy(), st.width, st.height);
+            // The app's own save dialog (export folder memory, extension settling); the type follows the extension
+            // typed: .png, .tif/.tiff or .exr.
+            let (doc, w, h, ctx) = (st.doc, st.width, st.height, ctx.clone());
+            if let Err(e) = app.pick_export(&format!("{stem}_view.png"), move |app, path| {
+                export(app, &ctx, doc, &path, w, h);
+                Ok(serde_json::Value::Null)
+            }) {
+                app.ui.status = e;
             }
         }
         close = true;

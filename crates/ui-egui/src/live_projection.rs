@@ -98,30 +98,81 @@ fn with_brush_scale<R>(app: &mut PhotocraftApp, k: f32, f: impl FnOnce(&mut Phot
     r
 }
 
-/// Arrow keys look around by 2° (Shift 10°, Alt 0.5°); Home resets yaw, pitch and the field
-/// of view. The keys are consumed so they don't also nudge the layer.
-pub(crate) fn look_keys(ctx: &egui::Context, cam: &mut ProjectionView) {
-    use egui::Key;
-    ctx.input_mut(|i| {
-        let m = i.modifiers;
-        let step = if m.shift {
-            10.0
-        } else if m.alt {
-            0.5
-        } else {
-            2.0
-        };
-        for (k, dy, dp) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, 1.0), (Key::ArrowDown, 0.0, -1.0)] {
-            if i.consume_key(m, k) {
-                cam.yaw = wrap_deg(f64::from(cam.yaw + dy * step)) as f32;
-                cam.pitch = (cam.pitch + dp * step).clamp(-MAX_PITCH as f32, MAX_PITCH as f32);
-            }
+/// An arrow key the framework routed to the app's tools (`move_mods::arrow_key`): in live projection it turns the
+/// active view by 2° (⇧ 10°, ⌥ 0.5°) instead of nudging (a flat nudge would land in the wrong place on the
+/// sphere). Returns true when it was used.
+pub(crate) fn arrow_key(app: &mut PhotocraftApp, direction: egui::Vec2, shift: bool, alt: bool) -> bool {
+    let Some(i) = app.session.active_index() else { return false };
+    let Some(cam) = app.ui.views.get_mut(i).and_then(|v| v.projection.as_mut()) else { return false };
+    let step = if shift {
+        10.0
+    } else if alt {
+        0.5
+    } else {
+        2.0
+    };
+    cam.yaw = wrap_deg(f64::from(cam.yaw + direction.x * step)) as f32;
+    cam.pitch = (cam.pitch - direction.y * step).clamp(-MAX_PITCH as f32, MAX_PITCH as f32);
+    app.ctx().request_repaint();
+    true
+}
+
+/// Home resets yaw, pitch and the field of view (the arrows turn the view through `arrow_key`, the
+/// framework's arrow-key route). The key is consumed so it doesn't also reach the flat canvas.
+pub(crate) fn home_key(ctx: &egui::Context, cam: &mut ProjectionView) {
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Home)) {
+        let d = ProjectionView::default();
+        (cam.yaw, cam.pitch, cam.fov) = (d.yaw, d.pitch, d.fov);
+    }
+}
+
+/// The View menu items of the Projection Edition, run by `menus::view_cmds` (its live items).
+const MENU_IDS: [&str; 4] = [COMMAND, crate::live_projection_level::EXPORT_COMMAND, crate::live_projection_level::LEVEL_COMMAND, BRUSH_DOC_PX_COMMAND];
+
+/// View › Projection Brush Size in Document Pixels.
+pub const BRUSH_DOC_PX_COMMAND: &str = "view.projectionBrushDocumentPixels";
+
+pub(crate) fn menu_handles(id: &str) -> bool {
+    MENU_IDS.contains(&id)
+}
+
+pub(crate) fn menu_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
+    match id {
+        crate::live_projection_level::EXPORT_COMMAND | crate::live_projection_level::LEVEL_COMMAND => Some(crate::live_projection_level::enabled(app)),
+        COMMAND => Some(app.session.active().is_some()),
+        BRUSH_DOC_PX_COMMAND => Some(true),
+        _ => None,
+    }
+}
+
+pub(crate) fn menu_checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
+    match id {
+        COMMAND => Some(app.session.active_index().is_some_and(|i| active(app, i))),
+        BRUSH_DOC_PX_COMMAND => Some(app.ui.tool_options.projection_brush_doc_px),
+        _ => None,
+    }
+}
+
+/// Runs a Projection Edition View item; a toggle takes `{"on": bool}` as the other View toggles do (no `on`: flip).
+pub(crate) fn menu_run(app: &mut PhotocraftApp, id: &str, p: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+    let flag = |p: &serde_json::Value, cur: bool| p.get("on").and_then(serde_json::Value::as_bool).unwrap_or(!cur);
+    let ctx = app.ctx().clone();
+    Some(match id {
+        crate::live_projection_level::EXPORT_COMMAND => crate::live_projection_level::open_export(app, &ctx),
+        crate::live_projection_level::LEVEL_COMMAND => crate::live_projection_level::open_level(app, &ctx),
+        BRUSH_DOC_PX_COMMAND => {
+            let cur = app.ui.tool_options.projection_brush_doc_px;
+            app.ui.tool_options.projection_brush_doc_px = flag(p, cur);
+            Ok(json!(app.ui.tool_options.projection_brush_doc_px))
         }
-        if i.consume_key(egui::Modifiers::NONE, Key::Home) {
-            let d = ProjectionView::default();
-            (cam.yaw, cam.pitch, cam.fov) = (d.yaw, d.pitch, d.fov);
-        }
-    });
+        COMMAND => (|| {
+            let i = app.session.active_index().ok_or("no document")?;
+            let cur = active(app, i);
+            let on = toggle(app, i, Some(flag(p, cur)))?;
+            Ok(json!(on))
+        })(),
+        _ => return None,
+    })
 }
 
 /// Toggle the projection of document `idx`'s view; returns whether it is now on.
@@ -190,24 +241,48 @@ pub fn active(app: &PhotocraftApp, idx: usize) -> bool {
 }
 
 /// The canvas of a view in live projection: draws, looks around and paints. Returns the view.
+/// The craft canvas pass of a view in live projection (`canvas::canvas_view`): a framework canvas with no view (so
+/// it neither pans nor zooms the flat view, and shows no scrollbars or rulers) whose body is the projection view,
+/// which draws the latlong through the camera and runs the tools that work in it ([`canvas`]).
+pub(crate) fn show(
+    app: &mut PhotocraftApp,
+    ui: &mut egui::Ui,
+    view: &mut View,
+    pass: &crate::canvas::document_display::CanvasPass<'_>,
+) -> crate::canvas::document_display::Shown {
+    use craft::ui::contract::{Props, ShowContainer};
+    let (idx, rect, ppp, output) = (pass.host.idx, pass.rect, pass.ppp, pass.output);
+    let label = crate::canvas::tabs::tab_title_at(app, idx, view.zoom * 100.0);
+    let mut next = None;
+    let shown = craft::ui::canvas::Canvas::new(label).id(pass.host.canvas_id()).show_at(ui, rect, |ui, body| {
+        next = Some(canvas(app, ui, idx, body.rect, view.clone(), ppp, output));
+    });
+    if let Some(v) = next {
+        *view = v;
+    }
+    crate::canvas::document_display::Shown { output: shown.output, response: Default::default(), guides: None, overlay_context: None }
+}
+
 pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect, mut view: View, ppp: f32, output: Option<u32>) -> View {
     let ctx = ui.ctx().clone();
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, Color32::from_gray(28));
     let mut cam = view.projection.unwrap_or_default();
+    if app.ui.text_edit.is_none() {
+        home_key(ui.ctx(), &mut cam);
+    }
     // The zoom commands act on `view.zoom`: turn their change into a field of view change.
     if cam.zoom > 0.0 && view.zoom > 0.0 && (view.zoom - cam.zoom).abs() > 1e-6 {
         cam.scale_fov(cam.zoom / view.zoom);
     }
     cam.zoom = view.zoom;
-    view.fit_pending = false;
-    view.fill_pending = false;
 
     let tool = app.ui.tool;
-    // The app's own temporary-Hand key (Space unless rebound), not a raw key read that can stick
-    // when the window loses focus mid-press.
-    let space = matches!(crate::hold_keys::held_tool(app, &ctx), Some(crate::hold_keys::Temporary::Hand));
+    // The framework's momentary Hand (Space unless rebound) while the canvas host saw it held, else Space itself:
+    // this view runs no tool host, so the held key is also read here.
+    let space = app.canvas_tools.momentary.held() == Some(craft::ui::canvas::MomentaryCommands::Hand)
+        || (app.ui.text_edit.is_none() && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.command));
     let middle = ctx.input(|i| i.pointer.button_down(PointerButton::Middle));
     let looking = tool == Tool::Hand || space || middle;
     // A stroke whose release this canvas never saw (released over a panel, focus lost) ends.
@@ -257,22 +332,18 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     };
     let full = photocraft_geom::Rect::new(0, 0, doc.size.width as i32, doc.size.height as i32);
     let seen = if seen.is_empty() { full } else { seen.intersect(&full) };
-    let drawn = app.gpu.is_some() && crate::canvas::ensure_gpu(app, &ctx, idx, seen);
-    if drawn {
+    let gpu = if app.gpu.is_some() { crate::canvas::projection_gpu(app, &ctx, idx, seen, output) } else { None };
+    if let Some((display, hdr)) = gpu {
         let params = crate::gpu_canvas::ViewParams {
             doc: doc.id.0,
             doc_size: [doc.size.width, doc.size.height],
             zoom: 1.0,
             center: [0.0, 0.0],
             rotation: 0.0,
-            shadow: false,
-            pixel_grid: false,
             view_key: egui::Id::unique(("pc-canvas-projection", ctx.viewport_id(), idx)).value(),
-            display: crate::canvas::sync_display_lut(app, &doc, doc.id.0, output),
+            display,
             output: output.unwrap_or(0),
-            hdr: crate::canvas::hdr_preview(app, &doc),
-            offset: [0.0, 0.0],
-            channel: app.session.color.viewer_channel(doc.id).code(),
+            hdr,
             projection: Some([cam.yaw, cam.pitch, cam.fov]),
             projection_rot: level_q.as_ref().map(crate::live_projection_level::shader_quaternion),
         };
@@ -322,7 +393,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
         if response.secondary_clicked()
             && let Some(p) = response.interact_pointer_pos()
         {
-            crate::brush_picker::open(&mut app.ui, &ctx, [p.x, p.y]);
+            crate::brush_picker::open(app, [p.x, p.y]);
         }
         let start = |app: &mut PhotocraftApp, cam: &ProjectionView, first: [f64; 3]| -> Option<Live> {
             let alt = ctx.input(|i| i.modifiers.alt);
@@ -527,15 +598,10 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     {
         let [x, y] = to_view(p);
         let d = vp.view_to_equirect(x, y, f64::from(doc.size.width), f64::from(doc.size.height));
-        app.ui.canvas_tool_menu = None;
-        if crate::paint_mouse::has_brush_picker(tool) {
-            // Quick Selection (and later brush-like tools): the brush picker, as on the canvas.
-            crate::brush_picker::open(&mut app.ui, &ctx, [p.x, p.y]);
-        } else if crate::canvas_tool_menu::is_view_tool(tool) {
-            crate::canvas_tool_menu::open_view(app, &ctx, tool, [p.x, p.y], d);
-        } else {
-            crate::canvas_tool_menu::open_at(app, &ctx, tool, [p.x, p.y], Some(d));
-        }
+        let m = ctx.input(|i| i.modifiers);
+        let mods = craft::keymap::Mods { cmd: m.mac_cmd, ctrl: m.ctrl, alt: m.alt, shift: m.shift };
+        // The canvas's own router: the tool's menu, the view menu (Hand, Zoom) or the brush picker.
+        crate::canvas_tool_menu::open_at(app, tool, mods, p, d, None);
     }
     crate::live_projection_select::ants(app, &ctx, &painter, rect, ppp, cam.camera(), idx);
     app.projection_view_px = Some((idx, vp.w, vp.h));
@@ -546,13 +612,13 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             let p = rect.min + vec2(vx as f32, vy as f32) / ppp;
             rect.expand(20.0).contains(p).then_some(p)
         };
-        crate::analysis_ui::draw_markers(app, &painter, &to);
+        crate::live_projection_misc::draw_markers(app, &painter, &to);
         if let Some(doc) = app.session.documents().get(idx).map(|st| st.doc.clone()) {
             let to = |x: f64, y: f64| -> Option<Pos2> {
                 let [vx, vy] = vp.equirect_to_view(x, y, iw, ih)?;
                 Some(rect.min + vec2(vx as f32, vy as f32) / ppp)
             };
-            crate::rulers::draw_guides_projected(app, &painter.with_clip_rect(rect), &doc, &to);
+            crate::live_projection_misc::draw_guides(app, &painter.with_clip_rect(rect), &doc, &to);
         }
     }
     crate::live_projection_path::draw(app, &ctx, &painter, rect, ppp, &vp, idx, tool);
@@ -710,7 +776,7 @@ fn patch(
             PatchDrag::Move { start: q }
         } else {
             let selected = app.session.active().is_some_and(|d| d.doc.selection.is_some());
-            let mode = if selected { crate::tool_feedback::document_selection_mode(app, Tool::Lasso, m) } else { "replace" };
+            let mode = if selected { crate::live_projection_misc::selection_mode(app, Tool::Lasso, m) } else { "replace" };
             PatchDrag::Lasso { points: vec![q], mode }
         };
         ctx.data_mut(|x| x.insert_temp(id, d));
@@ -831,11 +897,8 @@ fn fill_tool(
 ) {
     let to_view = |p: Pos2| -> [f64; 2] { [f64::from((p.x - rect.min.x) * ppp), f64::from((p.y - rect.min.y) * ppp)] };
     if response.hovered() {
-        let icon = if tool == Tool::PaintBucket {
-            crate::canvas::paint_bucket_cursor(app, painter, response.hover_pos().unwrap_or_default())
-        } else {
-            egui::CursorIcon::Crosshair
-        };
+        // The flat canvas's Paint Bucket cursor is a framework tool cursor; the projection view shows a crosshair.
+        let icon = egui::CursorIcon::Crosshair;
         ctx.set_cursor_icon(icon);
     }
     let o = app.ui.tool_options.clone();
@@ -1093,12 +1156,7 @@ mod tests {
 /// Turning the projection on shows the Navigator (Window › Navigator), which outlines the view
 /// on the latlong: the default Essentials workspace hides it.
 fn show_navigator(app: &mut PhotocraftApp) {
-    if app.ui.docking.is_some() {
-        if let Some(Err(e)) = crate::panel_docking::command(app, "window.panel.navigator", &serde_json::json!({"show": true})) {
-            app.ui.status = e;
-        }
-    } else {
-        app.ui.panels.navigator = true;
-        app.ui.panels.dock = true;
+    if let Err(e) = crate::panel_docking::show_panel(app, "navigator", Some(true)) {
+        app.ui.status = e;
     }
 }

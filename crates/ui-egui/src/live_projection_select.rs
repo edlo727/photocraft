@@ -101,7 +101,7 @@ fn mode_for(app: &PhotocraftApp, tool: Tool, m: egui::Modifiers) -> &'static str
                 "add"
             }
         }
-        _ => crate::tool_feedback::document_selection_mode(app, tool, m),
+        _ => crate::live_projection_misc::selection_mode(app, tool, m),
     }
 }
 
@@ -185,7 +185,7 @@ fn commit(app: &mut PhotocraftApp, d: SelDrag, cam: Camera, w: f64, h: f64) {
 
 fn magnetic_settings(app: &PhotocraftApp) -> photocraft_algo::magnetic::Settings {
     let o = &app.ui.tool_options;
-    photocraft_algo::magnetic::Settings::new(f64::from(o.magnetic_width), o.magnetic_contrast / 100.0)
+    photocraft_algo::magnetic::Settings::new(f64::from(o.magnetic.width), o.magnetic.contrast / 100.0)
 }
 
 /// Handle a selection tool in the projection canvas.
@@ -284,7 +284,7 @@ pub fn tool(
                     d.trail.push(q);
                     d.live = px.trace(from, q, &d.trail, st);
                     // Fasten by itself every so often (Frequency).
-                    let f = f64::from(app.ui.tool_options.magnetic_frequency.clamp(0.0, 100.0));
+                    let f = f64::from(app.ui.tool_options.magnetic.frequency.clamp(0.0, 100.0));
                     let spacing = (8.0 + (100.0 - f) * 0.9) * f64::from(ppp);
                     let len: f64 = d.live.windows(2).map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1])).sum();
                     if len > spacing {

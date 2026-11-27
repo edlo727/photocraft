@@ -36,6 +36,9 @@ fn is_context_task_bar(id: &str) -> bool {
 
 /// Ids handled here (live menu items).
 pub fn handles(id: &str) -> bool {
+    if crate::live_projection::menu_handles(id) {
+        return true;
+    }
     if let Some(k) = id.strip_prefix("view.show.") {
         return show_slot(&mut Show::default(), k).is_some() || k == "all";
     }
@@ -73,6 +76,9 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
 pub(super) fn is_enabled_with_engine(app: &PhotocraftApp, id: &str, engine_enabled: impl FnOnce() -> bool) -> Option<bool> {
     if !handles(id) && !wraps(id) {
         return None;
+    }
+    if let Some(on) = crate::live_projection::menu_enabled(app, id) {
+        return Some(on);
     }
     let doc = app.session.active().is_some();
     Some(match id {
@@ -146,6 +152,9 @@ pub fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
         return Some(crate::panel_docking::toggle_panel(id).is_some_and(|panel| crate::panel_docking::is_checked(app, panel)));
     }
     if let Some(c) = type_checked(app, id) {
+        return Some(c);
+    }
+    if let Some(c) = crate::live_projection::menu_checked(app, id) {
         return Some(c);
     }
     Some(match id {
@@ -287,6 +296,9 @@ fn flag_param(p: &Value, cur: bool) -> bool {
 }
 
 fn run(app: &mut PhotocraftApp, id: &str, p: &Value) -> Result<Value, String> {
+    if let Some(result) = crate::live_projection::menu_run(app, id, p) {
+        return result;
+    }
     if id == "view.rotateView" {
         return rotate_command(app, p);
     }

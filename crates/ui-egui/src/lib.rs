@@ -181,6 +181,17 @@ pub use dialogs::wide_angle_ui;
 use input::alt_grab;
 use input::blend_keys;
 pub use input::hold_keys;
+// Projection Edition: View › Equirectangular Live Projection (parked during the 0.24 merge, ported
+// onto the craft UI framework in Phase B).
+pub mod live_projection;
+pub mod live_projection_level;
+pub mod live_projection_misc;
+pub mod live_projection_path;
+pub mod live_projection_select;
+#[cfg(test)]
+mod live_projection_tests;
+pub mod live_projection_text;
+pub mod live_projection_xform;
 pub use input::nudge_bundle;
 use input::opacity_keys;
 pub use input::shortcut_dispatch;
@@ -336,6 +347,14 @@ pub struct PhotocraftApp {
     /// (`canvas::tools`).
     pub(crate) canvas_tools: canvas::tools::CanvasTools,
     /// Brush/Eraser stroke being drawn, rendered by the engine (see `canvas::LiveStroke`).
+    /// Projection Edition, View › Equirectangular Live Projection (live_projection*.rs): the stroke
+    /// being drawn and its preview, a selection shape and the projected marching ants, a Move drag
+    /// or Free Transform, and the view last drawn: (document, width, height) in device px.
+    pub(crate) projection_live: Option<live_projection::Live>,
+    pub(crate) projection_select: Option<live_projection_select::SelDrag>,
+    pub(crate) projection_ants: Option<live_projection_select::Ants>,
+    pub(crate) projection_xform: Option<live_projection_xform::Xform>,
+    pub(crate) projection_view_px: Option<(usize, f64, f64)>,
     live_stroke: Option<canvas::LiveStroke>,
     /// A live stroke just committed with its own pixels: the canvas caches that showed it
     /// refresh only what it drew after the step they showed (`canvas::damage_since`).
