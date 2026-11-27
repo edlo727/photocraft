@@ -353,7 +353,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "Equirectangular Live Projection needs the GPU canvas: raise Preferences › Performance › GPU Memory, or turn off View › Float Display for Large Documents",
+            "Equirectangular Live Projection needs the GPU canvas: raise Preferences › Performance › GPU Memory",
             egui::FontId::proportional(14.0),
             Color32::LIGHT_GRAY,
         );
@@ -1111,7 +1111,7 @@ mod tests {
             let input = egui::RawInput { events, screen_rect: Some(rect), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let view = app.ui.views[0].clone();
-                crate::canvas::canvas_view(app, ui, 0, rect, view, true);
+                crate::canvas::canvas_view(app, ui, crate::canvas::document_display::CanvasHost { idx: 0, window: None }, rect, view, true);
             });
             out.textures_delta.clear();
         };
