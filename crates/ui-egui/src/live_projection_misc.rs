@@ -353,3 +353,28 @@ fn point_click(app: &mut PhotocraftApp, tool: Tool, x: f64, y: f64, mods: egui::
         app.ui.status_error = true;
     }
 }
+
+/// Key presses of this pass as typed, with their modifiers: the craft framework routes an unfocused plain Enter to the
+/// window as a submit and the arrows / Home to the canvas tool host, taking them out of egui's input before the
+/// projection view (which runs no tool host) can read them. Read from the pass's raw input instead; nothing while a
+/// text field has the keyboard. Auto-repeats count when `repeats`.
+pub(crate) fn presses(ctx: &egui::Context, repeats: bool) -> Vec<(egui::Key, egui::Modifiers)> {
+    if ctx.text_edit_focused() {
+        return Vec::new();
+    }
+    ctx.input(|i| {
+        i.raw
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, repeat, modifiers, .. } if repeats || !repeat => Some((*key, *modifiers)),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// A plain (or ⌥ / ⇧) Enter pressed this pass in the projection view: see [`presses`].
+pub(crate) fn enter_pressed(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.key_pressed(egui::Key::Enter)) || presses(ctx, false).iter().any(|(k, m)| *k == egui::Key::Enter && !m.command && !m.ctrl)
+}

@@ -180,11 +180,16 @@ fn right_click_opens_the_tool_menu_for_selection_tools_in_projection() {
         click(&mut h, c, PointerButton::Secondary);
         assert!(h.state().ui.canvas_tool_menu.is_some(), "{tool:?}: right-click opens the context menu");
     }
-    // Quick Selection is brush-like: its brush picker, as on the flat canvas.
+    // Quick Selection opens the selection menu too, as on 0.24's flat canvas (#7268; 0.23 opened its brush picker).
     let mut h = harness(Tool::QuickSelection);
     let c = h.state().last_canvas_rect.center();
     click(&mut h, c, PointerButton::Secondary);
-    assert!(h.state().ui.brush_picker.is_some());
+    assert!(h.state().ui.canvas_tool_menu.is_some(), "Quick Selection: the selection menu");
+    // The painting tools: the brush picker, as on the flat canvas.
+    let mut h = harness(Tool::Brush);
+    let c = h.state().last_canvas_rect.center();
+    click(&mut h, c, PointerButton::Secondary);
+    assert!(h.state().ui.brush_picker.is_some(), "Brush: the brush picker");
 }
 
 #[test]

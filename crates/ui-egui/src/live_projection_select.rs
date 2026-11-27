@@ -238,7 +238,7 @@ pub fn tool(
                     }
                 }
             }
-            let close = response.double_clicked() || ctx.input(|i| i.key_pressed(Key::Enter));
+            let close = response.double_clicked() || crate::live_projection_misc::enter_pressed(ctx);
             if close && let Some(d) = app.projection_select.take() {
                 commit(app, d, cam, w, h);
             }
@@ -295,7 +295,7 @@ pub fn tool(
                     }
                 }
             }
-            if response.double_clicked() || ctx.input(|i| i.key_pressed(Key::Enter)) {
+            if response.double_clicked() || crate::live_projection_misc::enter_pressed(ctx) {
                 close_magnetic(app, mods.alt, st, cam, w, h);
             }
             if ctx.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete))

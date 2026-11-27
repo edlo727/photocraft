@@ -73,6 +73,7 @@ pub fn intercept(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params:
     match id {
         "edit.paste" if params.as_object().is_none_or(|o| o.is_empty()) => Some(paste(app, ctx, idx)),
         "edit.freeTransform" => Some(begin_transform(app, ctx, idx).map(|_| serde_json::Value::Null)),
+        "view.resetView" => Some(crate::live_projection::reset_view(app, idx)),
         _ => None,
     }
 }
@@ -319,7 +320,9 @@ pub fn transform(app: &mut PhotocraftApp, ctx: &egui::Context, response: &egui::
     }
     let to_view = |p: Pos2| -> [f64; 2] { [f64::from((p.x - rect.min.x) * ppp), f64::from((p.y - rect.min.y) * ppp)] };
     let to_screen = |q: [f64; 2]| -> Pos2 { rect.min + vec2(q[0] as f32, q[1] as f32) / ppp };
-    let (enter, esc, m) = ctx.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape), i.modifiers));
+    // Not inside `ctx.input`: `enter_pressed` takes the input lock itself.
+    let enter = crate::live_projection_misc::enter_pressed(ctx);
+    let (esc, m) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.modifiers));
     if esc {
         app.projection_xform = None;
         app.ui.status = "Free Transform cancelled".into();

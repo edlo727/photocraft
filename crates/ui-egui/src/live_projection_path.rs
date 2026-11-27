@@ -192,7 +192,7 @@ pub fn tool(
     if response.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
     }
-    let (enter, esc) = ctx.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+    let (enter, esc) = (crate::live_projection_misc::enter_pressed(ctx), ctx.input(|i| i.key_pressed(egui::Key::Escape)));
     let mut d: Draft = ctx.data(|x| x.get_temp(draft_id(idx))).unwrap_or_default();
     match tool {
         Tool::Pen | Tool::CurvaturePen => {
