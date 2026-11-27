@@ -183,6 +183,7 @@ use input::blend_keys;
 pub use input::hold_keys;
 // Projection Edition: View › Equirectangular Live Projection (parked during the 0.24 merge, ported
 // onto the craft UI framework in Phase B).
+pub mod float_display;
 pub mod live_projection;
 pub mod live_projection_level;
 pub mod live_projection_misc;

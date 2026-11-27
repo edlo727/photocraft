@@ -133,14 +133,14 @@ const MENU_IDS: [&str; 4] = [COMMAND, crate::live_projection_level::EXPORT_COMMA
 pub const BRUSH_DOC_PX_COMMAND: &str = "view.projectionBrushDocumentPixels";
 
 pub(crate) fn menu_handles(id: &str) -> bool {
-    MENU_IDS.contains(&id)
+    MENU_IDS.contains(&id) || id == crate::float_display::COMMAND
 }
 
 pub(crate) fn menu_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
     match id {
         crate::live_projection_level::EXPORT_COMMAND | crate::live_projection_level::LEVEL_COMMAND => Some(crate::live_projection_level::enabled(app)),
         COMMAND => Some(app.session.active().is_some()),
-        BRUSH_DOC_PX_COMMAND => Some(true),
+        BRUSH_DOC_PX_COMMAND | crate::float_display::COMMAND => Some(true),
         _ => None,
     }
 }
@@ -149,6 +149,7 @@ pub(crate) fn menu_checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
     match id {
         COMMAND => Some(app.session.active_index().is_some_and(|i| active(app, i))),
         BRUSH_DOC_PX_COMMAND => Some(app.ui.tool_options.projection_brush_doc_px),
+        crate::float_display::COMMAND => Some(app.ui.tool_options.float_display_large),
         _ => None,
     }
 }
@@ -160,6 +161,7 @@ pub(crate) fn menu_run(app: &mut PhotocraftApp, id: &str, p: &serde_json::Value)
     Some(match id {
         crate::live_projection_level::EXPORT_COMMAND => crate::live_projection_level::open_export(app, &ctx),
         crate::live_projection_level::LEVEL_COMMAND => crate::live_projection_level::open_level(app, &ctx),
+        crate::float_display::COMMAND => crate::float_display::run(app, p),
         BRUSH_DOC_PX_COMMAND => {
             let cur = app.ui.tool_options.projection_brush_doc_px;
             app.ui.tool_options.projection_brush_doc_px = flag(p, cur);

@@ -94,6 +94,16 @@ const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
 /// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
+/// Projection Edition, View › Float Display for Large Documents: high-bit documents over [`F16_BUDGET_PX`] get the
+/// `Rgba16Float` canvas too (a 20k × 10k latlong takes about 2.1 GB of GPU memory with mips), so big 32-bit HDR
+/// panoramas don't band or clip at 8 bits. Only the 100 MP cap is lifted: the canvas still has to fit the GPU memory
+/// budget (Preferences › Performance), else it stays `Rgba8Unorm`.
+static FLOAT_LARGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets [`FLOAT_LARGE`]; returns whether it changed.
+pub fn set_float_large(on: bool) -> bool {
+    FLOAT_LARGE.swap(on, Ordering::Relaxed) != on
+}
 // Projection Edition: 12 more floats (`i`, `j`, `k`) for the live projection camera.
 const VIEW_UNIFORM_SIZE: u64 = 176;
 const VIEW_FLOATS: usize = 44;
@@ -371,7 +381,7 @@ impl GpuCanvas {
             // Within the canvas budget too: a 16-bit canvas a small card can't hold as floats
             // stays on the GPU as `Rgba8Unorm` rather than falling back to the CPU canvas.
             HighPolicy::Budget => {
-                px <= F16_BUDGET_PX && canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed)
+                (px <= F16_BUDGET_PX || FLOAT_LARGE.load(Ordering::Relaxed)) && canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed)
             }
             HighPolicy::Always => true,
         };

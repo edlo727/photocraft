@@ -991,8 +991,6 @@ fn navigator_frustum_outlines_the_view_and_splits_at_the_seam() {
 }
 
 #[test]
-#[ignore = "View › Float Display for Large Documents is not ported to the 0.24 GPU canvas yet"]
-#[cfg(any())]
 fn float_display_for_large_documents_toggles_and_is_checked() {
     let mut h = ed_harness(Tool::Hand);
     let ctx = h.ctx.clone();
