@@ -191,6 +191,8 @@ pub mod live_projection_path;
 pub mod live_projection_select;
 #[cfg(test)]
 mod live_projection_tests;
+#[cfg(test)]
+mod type_keys_tests;
 pub mod live_projection_text;
 pub mod live_projection_xform;
 pub use input::nudge_bundle;

@@ -304,7 +304,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, Color32::from_gray(28));
     let mut cam = view.projection.unwrap_or_default();
-    if app.ui.text_edit.is_none() {
+    if app.ui.text_edit.is_none() && !crate::live_projection_text::typing(&ctx, idx) {
         look_keys(ui.ctx(), &mut cam);
     }
     // The zoom commands act on `view.zoom`: turn their change into a field of view change.
@@ -316,8 +316,12 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let tool = app.ui.tool;
     // The framework's momentary Hand (Space unless rebound) while the canvas host saw it held, else Space itself:
     // this view runs no tool host, so the held key is also read here.
-    let space = app.canvas_tools.momentary.held() == Some(craft::ui::canvas::MomentaryCommands::Hand)
-        || (app.ui.text_edit.is_none() && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.command));
+    // Not while text is typed in the view (its own field, `live_projection_text`), where Space is a space: the Hand
+    // would take the frame from the Type tool, its field would go, and with it the keyboard focus.
+    let typing = crate::live_projection_text::typing(&ctx, idx) || ctx.text_edit_focused();
+    let space = !typing
+        && (app.canvas_tools.momentary.held() == Some(craft::ui::canvas::MomentaryCommands::Hand)
+            || (app.ui.text_edit.is_none() && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.command)));
     let middle = ctx.input(|i| i.pointer.button_down(PointerButton::Middle));
     let looking = tool == Tool::Hand || space || middle;
     // A stroke whose release this canvas never saw (released over a panel, focus lost) ends.

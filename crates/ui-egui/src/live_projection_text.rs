@@ -18,6 +18,13 @@ pub(crate) struct Typing {
     pub(crate) at: [f64; 2],
     screen: Pos2,
     pub(crate) text: String,
+    /// The field opened this frame: it takes the keyboard focus.
+    fresh: bool,
+}
+
+/// Whether text is being typed in document `idx`'s projection view (its field is up).
+pub(crate) fn typing(ctx: &egui::Context, idx: usize) -> bool {
+    ctx.data(|d| d.get_temp::<Typing>(typing_id(idx)).is_some())
 }
 
 pub(crate) fn typing_id(idx: usize) -> egui::Id {
@@ -69,10 +76,18 @@ pub fn tool(
         {
             // A click elsewhere commits the text being typed and starts new text there.
             commit_text(app, ctx, cam, vp, idx);
-            ctx.data_mut(|d| d.insert_temp(typing_id(idx), Typing { at: to_view(p), screen: p, text: String::new() }));
+            ctx.data_mut(|d| d.insert_temp(typing_id(idx), Typing { at: to_view(p), screen: p, text: String::new(), fresh: true }));
         }
         let Some(mut t) = ctx.data(|d| d.get_temp::<Typing>(typing_id(idx))) else { return };
-        let (esc, done) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter) && i.modifiers.command));
+        // Read from the raw input too: the key router may have taken ⌘/Ctrl+Enter (Load Path as Selection) or Escape
+        // out of egui's input before this view, which runs no tool host, sees them.
+        let raw = |key: egui::Key, command: bool| {
+            ctx.input(|i| {
+                i.raw.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.command == command))
+            })
+        };
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)) || raw(egui::Key::Escape, false);
+        let done = ctx.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command) || raw(egui::Key::Enter, true);
         if esc {
             ctx.data_mut(|d| d.remove::<Typing>(typing_id(idx)));
             return;
@@ -96,9 +111,14 @@ pub fn tool(
                         .desired_width(400.0)
                         .hint_text("Type, then Ctrl+Enter"),
                 );
-                r.request_focus();
+                // Focus once, when the field opens (or when nothing has the keyboard), not every frame: taking it back
+                // every frame kept the options bar's font picker and fields from ever holding the keyboard.
+                if t.fresh || ctx.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
             },
         );
+        t.fresh = false;
         ctx.data_mut(|d| d.insert_temp(typing_id(idx), t));
         return;
     }
