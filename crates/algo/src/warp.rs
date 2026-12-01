@@ -535,17 +535,7 @@ fn triangles(
                     jac.push(([0.0; 4], 1, 1));
                     continue;
                 }
-                let (d1, d2) = ([s1[0] - s0[0], s1[1] - s0[1]], [s2[0] - s0[0], s2[1] - s0[1]]);
-                let (l1x, l1y, l2x, l2y) = ((p2[1] - p0[1]) / det, (p0[0] - p2[0]) / det, (p0[1] - p1[1]) / det, (p1[0] - p0[0]) / det);
-                // Capped, so a sliver triangle can't ask for an unbounded footprint.
-                let cap = |j: [f64; 2]| {
-                    let l = j[0].hypot(j[1]);
-                    if l > MAX_SS { [j[0] * MAX_SS / l, j[1] * MAX_SS / l] } else { j }
-                };
-                let jx = cap([l1x * d1[0] + l2x * d2[0], l1x * d1[1] + l2x * d2[1]]);
-                let jy = cap([l1y * d1[0] + l2y * d2[0], l1y * d1[1] + l2y * d2[1]]);
-                let (nx, ny) = (count(jx), count(jy));
-                jac.push(if nx * ny == 1 { ([0.0; 4], 1, 1) } else { ([jx[0], jx[1], jy[0], jy[1]], nx, ny) });
+                jac.push(tri_jacobian([p0, p1, p2], [s0, s1, s2], det, &count));
                 let bx0 = (p0[0].min(p1[0]).min(p2[0]) - 0.5).floor().max(f64::from(t.x0)) as i32;
                 let by0 = (p0[1].min(p1[1]).min(p2[1]) - 0.5).floor().max(f64::from(t.y0)) as i32;
                 let bx1 = (p0[0].max(p1[0]).max(p2[0]) + 0.5).ceil().min(f64::from(t.x1)) as i32;
@@ -902,6 +892,25 @@ pub fn warp_mesh_gray_with(s: &Surface, f: &(dyn Fn(f64, f64) -> (f64, f64) + Sy
     }
     out.prune();
     out
+}
+
+/// A triangle's source step per destination pixel along x and y (`[dx_u, dx_v, dy_u, dy_v]`, the
+/// inverse map's Jacobian, constant over the triangle; `det` its destination determinant) and the
+/// subsamples along each (`count`): zero and one each when a single sample does. Capped, so a
+/// sliver triangle can't ask for an unbounded footprint.
+fn tri_jacobian(p: [[f64; 2]; 3], s: [[f64; 2]; 3], det: f64, count: &impl Fn([f64; 2]) -> usize) -> ([f64; 4], usize, usize) {
+    let [p0, p1, p2] = p;
+    let [s0, s1, s2] = s;
+    let (d1, d2) = ([s1[0] - s0[0], s1[1] - s0[1]], [s2[0] - s0[0], s2[1] - s0[1]]);
+    let (l1x, l1y, l2x, l2y) = ((p2[1] - p0[1]) / det, (p0[0] - p2[0]) / det, (p0[1] - p1[1]) / det, (p1[0] - p0[0]) / det);
+    let cap = |j: [f64; 2]| {
+        let l = j[0].hypot(j[1]);
+        if l > MAX_SS { [j[0] * MAX_SS / l, j[1] * MAX_SS / l] } else { j }
+    };
+    let jx = cap([l1x * d1[0] + l2x * d2[0], l1x * d1[1] + l2x * d2[1]]);
+    let jy = cap([l1y * d1[0] + l2y * d2[0], l1y * d1[1] + l2y * d2[1]]);
+    let (nx, ny) = (count(jx), count(jy));
+    if nx * ny == 1 { ([0.0; 4], 1, 1) } else { ([jx[0], jx[1], jy[0], jy[1]], nx, ny) }
 }
 
 #[cfg(test)]

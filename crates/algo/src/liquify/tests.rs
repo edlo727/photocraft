@@ -199,11 +199,7 @@ fn bounds() -> Rect {
     Rect::new(0, 0, 96, 64)
 }
 
-fn worst(a: &Surface, b: &Surface, r: Rect) -> f32 {
-    a.read_region(r).iter().zip(b.read_region(r)).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
-}
-
-/// [`worst`] with `b` clipped to 0..1 first: a float surface keeps the resampling kernel's
+/// The largest difference between `a` and `b` over `r`, with `b` clipped to 0..1 first: a float surface keeps the resampling kernel's
 /// overshoot where an integer one clips it, so the depths only line up once both are clipped.
 fn worst_clipped(a: &Surface, b: &Surface, r: Rect) -> f32 {
     a.read_region(r).iter().zip(b.read_region(r)).map(|(x, y)| (x - y.clamp(0.0, 1.0)).abs()).fold(0.0, f32::max)
