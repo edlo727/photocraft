@@ -983,6 +983,7 @@ pub fn projected_render(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod render_tests {
     use super::*;
+    use crate::equirect::Camera;
 
     #[test]
     fn a_shape_drawn_in_the_view_lands_upright_on_an_f32_latlong() {

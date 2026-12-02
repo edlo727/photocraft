@@ -161,7 +161,14 @@ fn clone_into(c: &Parsed, pre: &photocraft_doc::Document, surf: &mut Surface, se
 /// A live Clone Stamp preview from `paint.projectedClone` params (points unused): the target
 /// and the rotated source resampled into the whole view once.
 pub fn projected_clone_preview(s: &Session, p: &Value) -> Result<crate::brush_cmds::projected::ProjectedPreview> {
-    use crate::brush_cmds::projected::{PreviewKind, ProjectedPreview};
+    projected_clone_preview_job(s, p)?.run()
+}
+
+/// [`projected_clone_preview`] in two halves: the params are read and the document snapshotted
+/// here, cheaply; [`ClonePreviewJob::run`] (the resampling, and for All Layers the composite of
+/// a big latlong: a few hundred ms) can then run on a worker thread, so the click that starts a
+/// Clone Stamp stroke doesn't stall the canvas.
+pub fn projected_clone_preview_job(s: &Session, p: &Value) -> Result<ClonePreviewJob> {
     let q = p.get("projection").ok_or_else(|| bad(CMD, "missing `projection`"))?;
     let g = |k: &str, d: f64| q.get(k).and_then(Value::as_f64).unwrap_or(d);
     let (w, h) = (g("width", 0.0), g("height", 0.0));
@@ -178,36 +185,58 @@ pub fn projected_clone_preview(s: &Session, p: &Value) -> Result<crate::brush_cm
     let which = sample_layers(p, CMD)?;
     let mode = blend_param(p, CMD)?;
     let st = s.active().ok_or(crate::EngineError::NoDocument)?;
-    let pre = st.doc.clone();
-    let mut doc = (*pre).clone();
-    let (iw, ih) = (doc.size.width as i32, doc.size.height as i32);
-    let (surf, lock) = crate::channel_cmds::target_surface(&mut doc, id, p)?;
-    let view = Rect::new(0, 0, w as i32, h as i32);
-    let source = match which {
-        SampleLayers::Current => to_view(surf, &src_proj, view, iw, ih),
-        _ => {
-            // The composite of what the rotated view looks at. A zoomed-out view shows the
-            // panorama at a fraction of its pixels: composite a proxy reduced to about the
-            // view's resolution, not the full document (a whole 16K latlong took about 2 s at
-            // the click). The commit composites at full size where the stroke is.
-            let k = preview_reduction(&proj, f64::from(iw));
-            let proxy = (k > 1 && photocraft_compose::proxy::proxy_faithful(&pre)).then(|| photocraft_compose::proxy::proxy_document(&pre, k));
-            let from = proxy.as_ref().unwrap_or(&pre);
-            let (pw, ph) = (from.size.width as i32, from.size.height as i32);
-            let fmt = surf.format();
-            let mut flat = Surface::new(fmt);
-            for e in view_rect_to_equirect(&src_proj, [0.0, 0.0, w, h], pw as u32, ph as u32, 2.0) {
-                let rect = Rect::new(e[0] as i32, e[1] as i32, e[2] as i32, e[3] as i32);
-                if !rect.is_empty() {
-                    flat.write_region(rect, &composite_region(from, id, which, rect, fmt).data);
+    Ok(ClonePreviewJob { doc: (*st.doc).clone(), params: p.clone(), proj, src_proj, brush: stroke.brush, id, which, mode, w, h })
+}
+
+/// A Clone Stamp preview to build, off the UI thread if need be (see [`projected_clone_preview_job`]).
+pub struct ClonePreviewJob {
+    doc: photocraft_doc::Document,
+    params: Value,
+    proj: ViewProjection,
+    src_proj: ViewProjection,
+    brush: photocraft_paint::BrushSettings,
+    id: Option<photocraft_doc::LayerId>,
+    which: SampleLayers,
+    mode: photocraft_color::BlendMode,
+    w: f64,
+    h: f64,
+}
+
+impl ClonePreviewJob {
+    /// Resample the target and the rotated source into the view.
+    pub fn run(self) -> Result<crate::brush_cmds::projected::ProjectedPreview> {
+        use crate::brush_cmds::projected::{PreviewKind, ProjectedPreview};
+        let Self { doc: pre, params, proj, src_proj, brush, id, which, mode, w, h } = self;
+        let mut doc = pre.clone();
+        let (iw, ih) = (doc.size.width as i32, doc.size.height as i32);
+        let (surf, lock) = crate::channel_cmds::target_surface(&mut doc, id, &params)?;
+        let view = Rect::new(0, 0, w as i32, h as i32);
+        let source = match which {
+            SampleLayers::Current => to_view(surf, &src_proj, view, iw, ih),
+            _ => {
+                // The composite of what the rotated view looks at. A zoomed-out view shows the
+                // panorama at a fraction of its pixels: composite a proxy reduced to about the
+                // view's resolution, not the full document (a whole 16K latlong took about 2 s
+                // at the click). The commit composites at full size where the stroke is.
+                let k = preview_reduction(&proj, f64::from(iw));
+                let proxy = (k > 1 && photocraft_compose::proxy::proxy_faithful(&pre)).then(|| photocraft_compose::proxy::proxy_document(&pre, k));
+                let from = proxy.as_ref().unwrap_or(&pre);
+                let (pw, ph) = (from.size.width as i32, from.size.height as i32);
+                let fmt = surf.format();
+                let mut flat = Surface::new(fmt);
+                for e in view_rect_to_equirect(&src_proj, [0.0, 0.0, w, h], pw as u32, ph as u32, 2.0) {
+                    let rect = Rect::new(e[0] as i32, e[1] as i32, e[2] as i32, e[3] as i32);
+                    if !rect.is_empty() {
+                        flat.write_region(rect, &composite_region(from, id, which, rect, fmt).data);
+                    }
                 }
+                to_view(&flat, &src_proj, view, pw, ph)
             }
-            to_view(&flat, &src_proj, view, pw, ph)
-        }
-    };
-    let pre_view = to_view(surf, &proj, view, iw, ih);
-    let sel = pre.selection.as_ref().map(|m| to_view(m, &proj, view, iw, ih));
-    Ok(ProjectedPreview::with(pre_view, view, sel, PreviewKind::Clone { source, brush: Box::new(stroke.brush), mode, lock }))
+        };
+        let pre_view = to_view(surf, &proj, view, iw, ih);
+        let sel = pre.selection.as_ref().map(|m| to_view(m, &proj, view, iw, ih));
+        Ok(ProjectedPreview::with(pre_view, view, sel, PreviewKind::Clone { source, brush: Box::new(brush), mode, lock }))
+    }
 }
 
 /// The power-of-two factor a document `iw` pixels wide can be reduced by and still have about a

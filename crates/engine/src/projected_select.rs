@@ -332,7 +332,19 @@ pub fn projected_selection_mask(doc: &photocraft_doc::Document, proj: &ViewProje
     let v = to_view(m, proj, view, doc.size.width as i32, doc.size.height as i32);
     let mut out = Vec::new();
     v.read_region_into(view, &mut out);
-    Some(out.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect())
+    let mut mask: Vec<u8> = out.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect();
+    // A rotated latlong zoomed out shows the panorama once, smaller than the view: outside it
+    // the view pixels still map onto the sphere (wrapping), but nothing is drawn there, so
+    // neither is the selection (it repeated beside the panorama).
+    if let Some([ox, oy, pw, ph]) = proj.latlong_rect() {
+        for (i, m) in mask.iter_mut().enumerate() {
+            let (x, y) = ((i % w.max(1) as usize) as f64 + 0.5, (i / w.max(1) as usize) as f64 + 0.5);
+            if x < ox || x >= ox + pw || y < oy || y >= oy + ph {
+                *m = 0;
+            }
+        }
+    }
+    Some(mask)
 }
 
 #[cfg(test)]
@@ -354,6 +366,21 @@ mod tests {
             m.read_pixel(x, y, &mut v);
             v[0]
         })
+    }
+
+    #[test]
+    fn a_zoomed_out_latlong_shows_the_selection_on_the_panorama_only() {
+        let mut s = doc();
+        s.execute("select.all", json!({})).unwrap();
+        // The 360 × 180 panorama drawn at half size, 180 × 90, in the middle of a 400 × 200 view.
+        let proj = ViewProjection::latlong(0.0, 0.0, 0.0, 400.0, 200.0, 360.0, 180.0, 0.5, 90.0);
+        let m = projected_selection_mask(&s.active().unwrap().doc, &proj).unwrap();
+        let at = |x: usize, y: usize| m[y * 400 + x];
+        assert_eq!(at(200, 100), 255, "on the panorama");
+        assert_eq!((at(5, 100), at(395, 100), at(200, 5), at(200, 195)), (0, 0, 0, 0), "beside, above and below it");
+        // A perspective view is all sphere.
+        let p = ViewProjection::from_json(&view(0.0), 200.0, 200.0);
+        assert!(projected_selection_mask(&s.active().unwrap().doc, &p).unwrap().iter().all(|v| *v == 255));
     }
 
     #[test]

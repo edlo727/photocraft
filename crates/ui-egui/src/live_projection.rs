@@ -57,6 +57,14 @@ pub struct ProjectionView {
     /// Rotated latlong: the document row at the view's middle (negative: the equator).
     #[serde(default = "neg_one")]
     pub center_v: f32,
+    /// Perspective: shown mirrored left to right (Camera Coverage Map › Look Through Camera
+    /// with Flip, matching Nuke's Sphere seen from inside).
+    #[serde(default)]
+    pub mirror: bool,
+    /// Perspective: turned about the view direction, degrees (Look Through Camera: the shot
+    /// camera's roll).
+    #[serde(default)]
+    pub tilt: f32,
 }
 
 fn neg_one() -> f32 {
@@ -76,9 +84,14 @@ impl Default for ProjectionView {
             roll: 0.0,
             scale: 0.0,
             center_v: -1.0,
+            mirror: false,
+            tilt: 0.0,
         }
     }
 }
+
+/// How far out a rotated latlong zooms: this share of the size that fits the view.
+const LATLONG_MIN_FIT: f64 = 0.05;
 
 impl ProjectionView {
     /// How this view maps a `w` × `h` device-pixel view onto a `doc` (width, height) latlong.
@@ -87,27 +100,50 @@ impl ProjectionView {
             let cv = if self.center_v >= 0.0 { f64::from(self.center_v) } else { doc[1] / 2.0 };
             return ViewProjection::latlong(f64::from(self.yaw), f64::from(self.pitch), f64::from(self.roll), w, h, doc[0], doc[1], f64::from(self.scale), cv);
         }
-        ViewProjection::new(self.camera(), w, h)
+        ViewProjection::new(self.camera(), w, h).rolled(f64::from(self.tilt)).mirrored(self.mirror)
     }
 
-    /// Rotated latlong: pan by a pointer drag of `d` device pixels over a `doc` latlong drawn at
-    /// `scale` device pixels per document pixel. Across turns the yaw (the panorama wraps, so
-    /// there is no edge); down moves the centre row.
+    /// Rotated latlong: a pointer drag of `d` device pixels over a `doc` latlong drawn at
+    /// `scale` device pixels per document pixel turns it about the vertical (the yaw; the
+    /// panorama wraps, so there is no edge). Only across: the drag never moves it up or down, nor
+    /// tilts or rolls it (the Spherical panel's map, sliders and the arrow keys do).
     pub fn pan_latlong(&mut self, d: egui::Vec2, scale: f64, doc: [f64; 2]) {
         if scale.is_nan() || scale <= 0.0 {
             return;
         }
         let deg_per_px = 360.0 / (doc[0] * scale);
         self.yaw = wrap_deg(f64::from(self.yaw) - f64::from(d.x) * deg_per_px) as f32;
-        let cv = if self.center_v >= 0.0 { f64::from(self.center_v) } else { doc[1] / 2.0 };
-        self.center_v = (cv - f64::from(d.y) / scale).clamp(0.0, doc[1]) as f32;
     }
 
-    /// Rotated latlong: zoom by `f` (> 1 zooms in) from the current scale (`fit` when it fits).
+    /// Rotated latlong: keep the panorama in a view `view_h` device pixels tall. While all of
+    /// its height shows (at the scale, or `fit` when it fits) it stays centred; zoomed in past
+    /// that, the Spherical panel's map moves it up and down, only as far as its edges.
+    pub fn settle_latlong(&mut self, view_h: f64, doc: [f64; 2], fit: f64) {
+        let s = if self.scale > 0.0 { f64::from(self.scale) } else { fit };
+        if !(s > 0.0 && s.is_finite() && view_h > 0.0) {
+            return;
+        }
+        let half = view_h / 2.0 / s;
+        if doc[1] <= 2.0 * half {
+            self.center_v = -1.0;
+        } else if self.center_v >= 0.0 {
+            self.center_v = (f64::from(self.center_v).clamp(half, doc[1] - half)) as f32;
+        }
+    }
+
+    /// Back to how the view opened: level, looking ahead, the whole latlong fitted (or the
+    /// default field of view).
+    pub fn reset(&mut self) {
+        let d = ProjectionView::default();
+        (self.yaw, self.pitch, self.roll, self.fov, self.scale, self.center_v) = (d.yaw, d.pitch, d.roll, d.fov, d.scale, d.center_v);
+    }
+
+    /// Rotated latlong: zoom by `f` (> 1 zooms in) from the current scale (`fit` when it fits),
+    /// out to a twentieth of the fitted size, as far as the flat canvas goes out in practice.
     pub fn zoom_latlong(&mut self, f: f64, fit: f64) {
         let cur = if self.scale > 0.0 { f64::from(self.scale) } else { fit };
         if f.is_finite() && f > 0.0 && cur.is_finite() {
-            self.scale = (cur * f).clamp(fit.min(1.0) * 0.5, 32.0) as f32;
+            self.scale = (cur * f).clamp((fit.min(1.0) * LATLONG_MIN_FIT).max(1e-4), 32.0) as f32;
         }
     }
 
@@ -183,13 +219,13 @@ fn brush_resize(
     physical_right: bool,
 ) -> bool {
     type Rz = (f32, f32, egui::Pos2, bool, u64);
-    let id = egui::Id::new("projection_brush_resize");
+    let id = egui::Id::unique("projection_brush_resize");
     let (mods, sec_down, prim_down) = ctx.input(|i| (i.modifiers, i.pointer.button_down(PointerButton::Secondary), i.pointer.primary_down()));
     // Alt held, sticky (a modifier the pen's express keys or the on-screen keys hold) included.
     let mods = crate::workspace_ui::sticky_mods(app, mods);
     // The pen's side button counts as the right button (`physical_right`); its press is the
     // frame it goes down, or the drag it starts with the tip down.
-    let was_id = egui::Id::new("projection_brush_resize_side_was");
+    let was_id = egui::Id::unique("projection_brush_resize_side_was");
     let was = ctx.data(|d| d.get_temp::<bool>(was_id)).unwrap_or(false);
     ctx.data_mut(|d| d.insert_temp(was_id, physical_right));
     let side_pressed = physical_right && (!was || response.drag_started());
@@ -276,8 +312,7 @@ pub(crate) fn look_keys(ctx: &egui::Context, cam: &mut ProjectionView) {
             }
         }
         if i.consume_key(egui::Modifiers::NONE, Key::Home) {
-            let d = ProjectionView::default();
-            (cam.yaw, cam.pitch, cam.fov) = (d.yaw, d.pitch, d.fov);
+            cam.reset();
         }
     });
 }
@@ -342,6 +377,11 @@ pub fn supported(t: Tool) -> bool {
 }
 
 /// Whether document `idx`'s view shows the projection.
+/// `yaw` degrees wrapped to (−180, 180], as the view keeps it.
+pub(crate) fn wrap_yaw(yaw: f32) -> f32 {
+    photocraft_engine::equirect::wrap_deg(f64::from(yaw)) as f32
+}
+
 pub fn active(app: &PhotocraftApp, idx: usize) -> bool {
     app.ui.views.get(idx).is_some_and(|v| v.projection.is_some())
 }
@@ -366,6 +406,11 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
         }
     }
     cam.zoom = view.zoom;
+    // Window › Spherical › Camera Coverage Map › Look Through Camera: the shot camera's view.
+    crate::spherical_coverage::take_look(app, idx, &mut cam);
+    cam.mirror = !cam.latlong && crate::spherical_coverage::mirrors(app, idx);
+    cam.tilt = if cam.latlong { 0.0 } else { crate::spherical_coverage::view_roll(app, idx) };
+    let turned_from = [cam.yaw, cam.pitch, cam.fov];
     view.fit_pending = false;
     view.fill_pending = false;
 
@@ -424,6 +469,10 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
         }
     }
     cam.clamp();
+    if cam.latlong {
+        cam.settle_latlong(vh, doc_wh, fit);
+    }
+    crate::spherical_coverage::turned_by_hand(app, turned_from, [cam.yaw, cam.pitch, cam.fov]);
     // A Free Transform holds the view: its handles live in it.
     if crate::live_projection_xform::holds_view(app, idx)
         && let Some(held) = view.projection
@@ -465,6 +514,8 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             channel: app.session.color.viewer_channel(doc.id).code(),
             projection: Some(crate::gpu_canvas::ProjectionParams {
                 camera: [cam.yaw, cam.pitch, cam.fov],
+                mirror: cam.mirror && !cam.latlong,
+                roll: if cam.latlong { 0.0 } else { cam.tilt },
                 latlong: {
                     let vp = cam.projection(vw, vh, doc_wh);
                     vp.latlong_rot().zip(vp.latlong_rect()).map(|(q, r)| (q.map(|row| row.map(|v| v as f32)), r.map(|v| v as f32 / ppp)))
@@ -481,6 +532,10 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             egui::FontId::proportional(14.0),
             Color32::LIGHT_GRAY,
         );
+    }
+    // Window › Spherical › Camera Coverage Map › Look Through Camera: the plate's gate.
+    if !cam.latlong {
+        crate::spherical_coverage::draw_gate(app, &painter, rect, idx, [cam.yaw, cam.pitch, cam.fov]);
     }
     // A released stroke still being written: its preview, until it lands.
     commit::show(app, &ctx, &painter, rect, ppp, cam.projection(vw, vh, doc_wh).key());
@@ -568,11 +623,11 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
                 ("paint.projectedStroke", brush_params(app, cam, &vp, tool == Tool::Eraser), None)
             };
             let preview = if cloning {
-                photocraft_engine::retouch_cmds::projected_clone_preview(&app.session, &p)
+                // Resampled on a worker: the click that starts the stroke doesn't wait for it.
+                photocraft_engine::retouch_cmds::projected_clone_preview_job(&app.session, &p).map(LivePreview::build)
             } else {
-                photocraft_engine::brush_cmds::ProjectedPreview::brush(&app.session, &p)
-            }
-            .map(LivePreview::Stroke);
+                photocraft_engine::brush_cmds::ProjectedPreview::brush(&app.session, &p).map(LivePreview::Stroke)
+            };
             match preview {
                 Ok(preview) => Some(Live {
                     doc: idx,
@@ -812,7 +867,7 @@ pub struct Live {
 /// stops, gamma) for the stroke previews drawn over it: the canvas shader applies them to the
 /// document, so the CPU-rendered preview must too.
 fn tone_id() -> egui::Id {
-    egui::Id::new("pc-live-projection-tone")
+    egui::Id::unique("pc-live-projection-tone")
 }
 
 impl Live {
@@ -824,17 +879,28 @@ impl Live {
     /// Render new points with the real brush engine and draw the overlay over the view.
     fn draw(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, ppp: f32) {
         let now = ctx.input(|i| i.time);
-        // Each render redraws the whole stroke so far: on a long stroke wait about as long as
-        // the last render took (at least a frame, 50 ms for the retouch tools), so the preview
-        // never eats every frame and the pointer stays smooth.
-        // Brush strokes render every frame as before (test 11) unless a render is genuinely slow
-        // (over ~40 ms); only then wait about as long as it took.
+        // Brush strokes render only their new points each frame; the retouch tools redraw the
+        // whole stroke so far, so they wait at least 50 ms between renders. Either waits about
+        // as long as the last render took when one is genuinely slow (over ~40 ms), so the
+        // preview never eats every frame and the pointer stays smooth.
         let floor: f64 = if matches!(self.preview, LivePreview::Tool(_)) { 0.05 } else { 0.0 };
         let wait = if self.cost > 0.04 { self.cost } else { 0.0 };
         let throttled = now - self.last < floor.max(wait);
         // The exposure changed under the preview: render it again through the new one.
         let tone = ctx.data(|d| d.get_temp::<Option<[f32; 2]>>(tone_id())).flatten();
-        if (self.rendered != self.points.len() || tone != self.tone) && !throttled {
+        if let LivePreview::Building(rx) = &self.preview {
+            match rx.try_recv() {
+                Ok(Ok(p)) => {
+                    self.preview = LivePreview::Stroke(p);
+                    self.rendered = 0;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(8)),
+                // No preview: the stroke still commits on release.
+                Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        let ready = !matches!(self.preview, LivePreview::Building(_));
+        if ready && (self.rendered != self.points.len() || tone != self.tone) && !throttled {
             self.rendered = self.points.len();
             self.tone = tone;
             self.last = now;
@@ -842,6 +908,7 @@ impl Live {
             let o = match &mut self.preview {
                 LivePreview::Stroke(p) => p.render_toned(&self.points, tone),
                 LivePreview::Tool(t) => t.preview_toned(&self.points, tone),
+                LivePreview::Building(_) => None,
             };
             self.cost = (crate::gpu_canvas::now_ms() - t0) / 1000.0;
             if let Some(o) = o {
@@ -1164,6 +1231,36 @@ enum LivePreview {
     Stroke(photocraft_engine::brush_cmds::ProjectedPreview),
     /// The retouch and paint tools: the flat tool re-run on the resampled view.
     Tool(Box<photocraft_engine::projected_tool::ProjectedTool>),
+    /// A Clone Stamp preview still being resampled on a worker thread.
+    Building(std::sync::mpsc::Receiver<photocraft_engine::Result<photocraft_engine::brush_cmds::ProjectedPreview>>),
+}
+
+impl LivePreview {
+    /// Run `job` on a worker thread (at once, here, if no thread can be started).
+    fn build(job: photocraft_engine::retouch_cmds::ClonePreviewJob) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
+        let theirs = slot.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pc-projected-clone-preview".into())
+            .spawn(move || {
+                if let Some(job) = theirs.lock().ok().and_then(|mut j| j.take()) {
+                    let _ = tx.send(job.run());
+                }
+            })
+            .is_ok();
+        if !spawned && let Some(job) = slot.lock().ok().and_then(|mut j| j.take()) {
+            return match job.run() {
+                Ok(p) => Self::Stroke(p),
+                Err(e) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = tx.send(Err(e));
+                    Self::Building(rx)
+                }
+            };
+        }
+        Self::Building(rx)
+    }
 }
 
 /// The flat command and options-bar params (without points and target) of a retouch or paint
@@ -1266,6 +1363,46 @@ pub(crate) fn tool_name(t: Tool) -> String {
 mod tests {
     use super::*;
     use egui::Pos2;
+
+    #[test]
+    fn a_latlong_drag_only_turns_it_and_the_map_keeps_it_within_its_edges() {
+        let doc = [2000.0, 1000.0];
+        // Fitted (or smaller): a vertical drag doesn't move it; across turns it.
+        let mut v = ProjectionView { latlong: true, ..Default::default() };
+        v.pan_latlong(egui::vec2(100.0, 300.0), 0.5, doc);
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, -1.0);
+        assert!(v.yaw != 0.0 && v.pitch == 0.0 && v.roll == 0.0);
+        // Zoomed in (2 px per pixel, 600 px tall: 150 rows shown each side): a drag still only
+        // turns it; the map puts it elsewhere, but never past the top or the bottom.
+        v.scale = 2.0;
+        v.pan_latlong(egui::vec2(0.0, 5000.0), 2.0, doc);
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, -1.0);
+        v.center_v = 20.0;
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, 150.0);
+        v.center_v = 990.0;
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, 850.0);
+        // Reset: as it opened.
+        (v.pitch, v.roll) = (20.0, 30.0);
+        v.reset();
+        let d = ProjectionView { latlong: true, ..Default::default() };
+        assert_eq!((v.yaw, v.pitch, v.roll, v.scale, v.center_v, v.fov), (d.yaw, d.pitch, d.roll, d.scale, d.center_v, d.fov));
+        assert!(v.latlong);
+    }
+
+    #[test]
+    fn a_latlong_zooms_out_well_past_the_fitted_size() {
+        let mut v = ProjectionView { latlong: true, ..Default::default() };
+        for _ in 0..200 {
+            v.zoom_latlong(0.8, 0.1);
+        }
+        assert!((f64::from(v.scale) - 0.1 * LATLONG_MIN_FIT).abs() < 1e-9, "{}", v.scale);
+        v.zoom_latlong(2.0, 0.1);
+        assert!(f64::from(v.scale) > 0.1 * LATLONG_MIN_FIT);
+    }
 
     #[test]
     fn look_follows_the_pointer_and_wraps() {

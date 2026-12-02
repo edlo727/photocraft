@@ -257,6 +257,18 @@ pub struct ProjectedPreview {
     /// The active selection resampled into the view: strokes are clipped by it.
     sel: Option<Surface>,
     pub(crate) kind: PreviewKind,
+    /// A Brush or Eraser stroke rendered so far: each frame adds only its new points.
+    live: Option<LiveBrush>,
+}
+
+/// The Brush preview's running stroke: its renderer, the view with the stroke so far, how many
+/// points it has taken, the smoothing tail drawn last frame and everything it has changed.
+struct LiveBrush {
+    r: photocraft_paint::StrokeRenderer,
+    post: Surface,
+    taken: usize,
+    tail: Rect,
+    damage: Rect,
 }
 
 /// One preview frame: `px` (unmultiplied sRGB RGBA8, row-major) covers view pixels `rect`.
@@ -279,29 +291,61 @@ impl ProjectedPreview {
         let sel = doc.selection.clone().map(|m| to_view(&m, &proj, view, iw, ih));
         let (surf, lock) = crate::channel_cmds::target_surface(&mut doc, id, p)?;
         erase_locked(&mut brush, lock, bg);
-        Ok(Self { pre: to_view(surf, &proj, view, iw, ih), view, sel, kind: PreviewKind::Brush { brush: Box::new(brush), lock } })
+        Ok(Self { pre: to_view(surf, &proj, view, iw, ih), view, sel, kind: PreviewKind::Brush { brush: Box::new(brush), lock }, live: None })
     }
 
     pub(crate) fn with(pre: Surface, view: Rect, sel: Option<Surface>, kind: PreviewKind) -> Self {
-        Self { pre, view, sel, kind }
+        Self { pre, view, sel, kind, live: None }
     }
 
     /// Render `points` (view pixels, `[x, y, pressure]`). `None` when nothing shows yet or the
     /// target isn't RGB/gray.
-    pub fn render(&self, points: &[[f64; 3]]) -> Option<PreviewOverlay> {
+    pub fn render(&mut self, points: &[[f64; 3]]) -> Option<PreviewOverlay> {
         self.render_toned(points, None)
     }
 
     /// [`Self::render`] shown through the view's 32-bit preview `tone` (exposure stops, gamma),
     /// as the canvas shows the document under it.
-    pub fn render_toned(&self, points: &[[f64; 3]], tone: Option<[f32; 2]>) -> Option<PreviewOverlay> {
+    ///
+    /// A Brush or Eraser stroke is rendered incrementally: `points` must be the stroke so far, each
+    /// call extending the last (only the new points are rendered, as the flat canvas's live
+    /// stroke does). Re-rendering the whole stroke every frame made a big brush slow down as the
+    /// stroke grew.
+    pub fn render_toned(&mut self, points: &[[f64; 3]], tone: Option<[f32; 2]>) -> Option<PreviewOverlay> {
         let pts: Vec<photocraft_paint::StrokePoint> = points.iter().map(|q| photocraft_paint::StrokePoint::new(q[0], q[1], q[2] as f32)).collect();
         if pts.is_empty() {
             return None;
         }
+        if let PreviewKind::Brush { brush, lock } = &self.kind {
+            let lock = *lock;
+            // A shorter stroke than before is a new one.
+            if self.live.as_ref().is_none_or(|l| l.taken > pts.len()) {
+                self.live = Some(LiveBrush {
+                    r: photocraft_paint::StrokeRenderer::new(brush, Some(self.pre.format()), 1.0),
+                    post: self.pre.clone(),
+                    taken: 0,
+                    tail: Rect::EMPTY,
+                    damage: Rect::EMPTY,
+                });
+            }
+            let live = self.live.as_mut()?;
+            if let Some(new) = pts.get(live.taken..)
+                && !new.is_empty()
+            {
+                live.r.push(new);
+            }
+            live.taken = pts.len();
+            let (dmg, tail) = live.r.composite_live(live.tail, &self.pre, &mut live.post, self.sel.as_ref(), lock);
+            live.tail = tail;
+            live.damage = live.damage.union(&dmg).intersect(&self.view);
+            if live.damage.is_empty() {
+                return None;
+            }
+            return overlay_toned(&self.pre, &live.post, live.damage, tone);
+        }
         let mut post = self.pre.clone();
         let damage = match &self.kind {
-            PreviewKind::Brush { brush, lock } => photocraft_paint::render_stroke(&mut post, brush, &pts, self.sel.as_ref(), *lock, 1.0),
+            PreviewKind::Brush { .. } => Rect::EMPTY,
             PreviewKind::Clone { source, brush, mode, lock } => {
                 let stroke = photocraft_paint::Stroke { brush: (**brush).clone(), points: pts };
                 let (bounds, cov) = photocraft_paint::retouch::stroke_coverage(&stroke);
@@ -717,7 +761,7 @@ mod tests {
             "size": 30, "hardness": 0.0, "color": "#ff0000",
             "projection": {"yaw": 0.0, "pitch": 0.0, "fov": 90.0, "width": 400, "height": 300}
         });
-        let live = ProjectedPreview::brush(&s, &p).unwrap();
+        let mut live = ProjectedPreview::brush(&s, &p).unwrap();
         let o = live.render(&[[200.0, 150.0, 1.0]]).expect("a dab shows");
         let at = |x: i32, y: i32| o.px[((y - o.rect.y0) * o.rect.width() as i32 + (x - o.rect.x0)) as usize];
         let c = at(200, 150);
@@ -727,6 +771,32 @@ mod tests {
         assert_eq!(at(o.rect.x0, o.rect.y0)[3], 0, "not a square stamp");
         // Nothing was written to the document.
         assert_eq!(rgba(&s, 360, 180)[3], 0.0);
+    }
+
+    #[test]
+    fn the_live_preview_renders_only_new_points_and_matches_the_whole_stroke() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 720, "height": 360, "background": "white"})).unwrap();
+        let p = json!({
+            "size": 40, "hardness": 50, "color": "#3060c0", "smoothing": 0.3,
+            "projection": {"yaw": 0.0, "pitch": 0.0, "fov": 90.0, "width": 400, "height": 300}
+        });
+        let pts: Vec<[f64; 3]> = (0..30).map(|i| [80.0 + i as f64 * 8.0, 150.0 + (i as f64 * 0.4).sin() * 40.0, 0.4 + i as f64 / 50.0]).collect();
+        // Frame by frame, a few points at a time.
+        let mut live = ProjectedPreview::brush(&s, &p).unwrap();
+        let mut last = None;
+        for n in (3..=pts.len()).step_by(4).chain([pts.len()]) {
+            last = live.render(&pts[..n]);
+        }
+        let step = last.expect("the stroke shows");
+        // The whole stroke at once, in a fresh preview.
+        let whole = ProjectedPreview::brush(&s, &p).unwrap().render(&pts).expect("the stroke shows");
+        assert_eq!(step.rect, whole.rect);
+        let diff = step.px.iter().zip(&whole.px).map(|(a, b)| (0..4).map(|c| i32::from(a[c]).abs_diff(i32::from(b[c]))).max().unwrap_or(0)).max().unwrap_or(0);
+        assert!(diff <= 1, "incremental and whole differ by {diff}");
+        // A new, shorter stroke starts again.
+        let again = live.render(&pts[..2]).expect("a dab shows");
+        assert!(again.rect.width() < whole.rect.width());
     }
 
     #[test]

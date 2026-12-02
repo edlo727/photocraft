@@ -60,6 +60,7 @@ impl PhotocraftApp {
             tool_override: None,
             projection_live: None,
             projection_commit: None,
+            spherical_coverage: Default::default(),
             projection_select: None,
             projection_ants: None,
             projection_xform: None,
@@ -303,6 +304,8 @@ impl eframe::App for PhotocraftApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Window › Spherical's setup kept in the active document (saved in .pcraft).
+        crate::spherical_coverage::sync(self, ui.ctx());
         photocraft_compose::discard_unreadable_pixel_caches();
         if let Err(error) = photocraft_raster::spill::check_integrity() {
             self.ui.status = error;

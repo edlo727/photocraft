@@ -55,9 +55,9 @@ use budget::detect_video_memory;
 #[cfg(all(test, target_os = "linux"))]
 use budget::nvidia_video_memory;
 pub use budget::{
-    COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget,
-    canvas_texture_bytes, composite_cache_cap, efficient_canvas_budget, efficient_memory_budget, forced_canvas_budget, forced_memory_budget,
-    memory_budget, physical_memory, profile_budgets, video_memory, vram_reserve, vram_share,
+    COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget, canvas_texture_bytes,
+    composite_cache_cap, efficient_canvas_budget, efficient_memory_budget, forced_canvas_budget, forced_memory_budget, memory_budget, physical_memory,
+    profile_budgets, video_memory, vram_reserve, vram_share,
 };
 #[cfg(test)]
 use budget::{NVIDIA_VENDOR, bounded_output, drm_video_memory, parse_nvidia_smi};
@@ -171,6 +171,10 @@ pub struct ProjectionParams {
     /// (row-major; a shown direction `d` looks along `rot · d`) and the drawn panorama's
     /// `[x, y, w, h]` in points from the canvas rect's top-left corner.
     pub latlong: Option<([[f32; 3]; 3], [f32; 4])>,
+    /// The perspective view mirrored left to right (`ViewProjection::mirrored`).
+    pub mirror: bool,
+    /// The perspective view turned about its view direction, degrees (`ViewProjection::rolled`).
+    pub roll: f32,
 }
 
 /// Mip level the live projection pass (`fs_proj`, `proj_lod`) samples for a device pixel at

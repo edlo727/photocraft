@@ -10,6 +10,9 @@
 //! and painted across; **Perspective** is Equirectangular Live Projection's camera. Either way the
 //! rotation is a view setting: strokes are written back through it, so the pixels keep their
 //! orientation.
+//!
+//! The **Camera Coverage Map** tab (spherical_coverage.rs) imports a shot camera and masks the latlong to
+//! what it sees.
 
 use crate::PhotocraftApp;
 use crate::live_projection::ProjectionView;
@@ -27,6 +30,23 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         return;
     };
     let size = app.session.documents().get(idx).map(|d| (d.doc.size.width, d.doc.size.height));
+    // View: turning and painting the panorama. Coverage: what a shot camera sees of it.
+    let tab_id = egui::Id::unique("pc-spherical-tab");
+    let mut coverage = ui.ctx().data(|d| d.get_temp::<bool>(tab_id)).unwrap_or(false);
+    ui.horizontal(|ui| {
+        if ui.selectable_label(!coverage, tl!("View")).clicked() {
+            coverage = false;
+        }
+        if ui.selectable_label(coverage, tl!("Camera Coverage Map")).on_hover_text(tl!("Which part of the latlong a shot camera sees")).clicked() {
+            coverage = true;
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(tab_id, coverage));
+    ui.add_space(4.0);
+    if coverage {
+        crate::spherical_coverage::panel(app, ui, idx);
+        return;
+    }
     let on = crate::live_projection::active(app, idx);
 
     // On / off: the main window shows the document spherically.
@@ -35,7 +55,15 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         Some(sc) => format!("{} ({sc})", tl!("Show the document spherically in the main window")),
         None => tl!("Show the document spherically in the main window").to_string(),
     };
-    widgets::toggle(ui, &mut want, tl!("Enable Spherical Projection")).on_hover_text(tip);
+    // Cropped to the camera coverage, the canvas isn't a latlong: uncrop first.
+    let cropped = app.spherical_coverage.is_cropped();
+    ui.add_enabled_ui(!cropped || on, |ui| widgets::toggle(ui, &mut want, tl!("Enable Spherical Projection")))
+        .inner
+        .on_hover_text(tip)
+        .on_disabled_hover_text(tl!("Cropped to the camera coverage: Uncrop to Latlong (Camera Coverage Map tab) first"));
+    if cropped && !on {
+        hint(ui, tl!("Cropped to the camera coverage: uncrop it in the Camera Coverage Map tab to work spherically."));
+    }
     if want != on {
         match crate::live_projection::toggle(app, idx, Some(want)) {
             Err(e) => app.ui.status = e,
@@ -61,7 +89,7 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     // A drag on the map or a slider changes a pending camera, drawn on the map, and the main
     // window turns to it on release (no full redraw of a large panorama per step).
     let ctx = ui.ctx().clone();
-    let pending_id = egui::Id::new(("pc-spherical-pending", idx));
+    let pending_id = egui::Id::unique(("pc-spherical-pending", idx));
     let mut cam = ctx.data(|d| d.get_temp::<ProjectionView>(pending_id)).unwrap_or(actual);
 
     // The latlong map: where the view looks; click or drag to point it, the wheel zooms.
@@ -79,9 +107,11 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             if cam.latlong && widgets::compact_button(ui, tl!("Fit"), 20.0).on_hover_text(tl!("Show the whole panorama")).clicked() {
                 (cam.scale, cam.center_v) = (0.0, -1.0);
             }
-            if widgets::compact_button(ui, tl!("Reset"), 20.0).on_hover_text(tl!("Yaw, pitch and roll back to 0")).clicked() {
-                (cam.yaw, cam.pitch, cam.roll) = (0.0, 0.0, 0.0);
-                cam.fov = ProjectionView::default().fov;
+            if widgets::compact_button(ui, tl!("Reset"), 20.0)
+                .on_hover_text(tl!("Back to how the view opened: yaw, pitch and roll 0, the whole latlong fitted (Home)"))
+                .clicked()
+            {
+                cam.reset();
             }
         });
     });
@@ -93,11 +123,11 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if cam.latlong {
         widgets::slider_row(ui, tl!("Roll"), &mut cam.roll, -180.0..=180.0, "°", None);
         let mut zoom = if cam.scale > 0.0 { cam.scale * 100.0 } else { 0.0 };
-        if widgets::slider_row(ui, tl!("Zoom"), &mut zoom, 0.0..=800.0, "%", None).changed() {
+        if widgets::slider_row(ui, tl!("Zoom"), &mut zoom, 0.0..=3200.0, "%", None).changed() {
             cam.scale = (zoom / 100.0).max(0.0);
         }
     } else {
-        widgets::slider_row(ui, tl!("Field of View"), &mut cam.fov, 5.0..=150.0, "°", None);
+        widgets::slider_row(ui, tl!("Field of View"), &mut cam.fov, 0.5..=150.0, "°", None);
     }
 
     if ctx.input(|i| i.pointer.any_down()) && cam != actual {
@@ -118,9 +148,23 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 /// The document as a latlong with `cam`'s outline, like the Navigator's preview; clicking or
 /// dragging points `cam` (`live_projection_misc::navigator`).
 fn map(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, cam: &mut ProjectionView) {
+    let ctx = ui.ctx().clone();
+    let rect = thumbnail(app, ui, idx);
+    let resp = ui.interact(rect, ui.scope_id().with("pc-spherical-map"), egui::Sense::click_and_drag());
+    crate::live_projection_misc::navigator(app, ui, &ctx, &resp, idx, rect, cam);
+    // The imported shot cameras' paths and the mask preview (the Camera Coverage Map tab), when
+    // shown: kept up to date here too, so a setup brought back with the file shows at once.
+    crate::spherical_coverage::refresh_map(app, &ctx);
+    crate::spherical_coverage::draw_path(app, ui.painter(), rect);
+    resp.on_hover_text(tl!("Click or drag to point the view; the wheel zooms"));
+}
+
+/// The document drawn flat at the panel's width (at most 220 points tall), as the Navigator draws
+/// it. Returns where.
+pub(crate) fn thumbnail(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize) -> egui::Rect {
     let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
-    let Some(size) = app.session.documents().get(idx).map(|d| d.doc.size) else { return };
+    let Some(size) = app.session.documents().get(idx).map(|d| d.doc.size) else { return egui::Rect::NOTHING };
     // The panorama's own aspect, at most 220 points tall: the GPU preview is drawn at the rect's
     // width, so a rect shorter than the image would let it spill over the controls around it.
     let aspect = size.height.max(1) as f32 / size.width.max(1) as f32;
@@ -129,7 +173,6 @@ fn map(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, cam: &mut Project
     let w = (h / aspect).min(full);
     let (row, _) = ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
     let rect = egui::Rect::from_center_size(row.center(), egui::vec2(w, w * aspect));
-    let resp = ui.interact(rect, ui.id().with("pc-spherical-map"), egui::Sense::click_and_drag());
     ui.painter().rect_filled(rect, t.radius_sm, t.canvas);
     if let Some(params) = crate::canvas::navigator_gpu_view(app, idx, rect, &ctx) {
         crate::gpu_canvas::GpuCanvas::paint(ui.painter(), rect, params);
@@ -138,8 +181,7 @@ fn map(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, cam: &mut Project
     {
         ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     }
-    crate::live_projection_misc::navigator(app, ui, &ctx, &resp, idx, rect, cam);
-    resp.on_hover_text(tl!("Click or drag to point the view; the wheel zooms"));
+    rect
 }
 
 /// The view's keys and mouse gestures, listed in the panel.

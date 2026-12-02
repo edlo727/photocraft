@@ -91,6 +91,9 @@ pub struct DocM {
     /// Web slices (user and layer-based; layer ids are remapped on load).
     #[serde(default, skip_serializing_if = "photocraft_doc::Slices::is_empty")]
     pub slices: photocraft_doc::Slices,
+    /// Window › Spherical's setup (shot cameras, crop, view), as the app's JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spherical: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

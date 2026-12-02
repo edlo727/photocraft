@@ -27,7 +27,9 @@ pub struct Camera {
 }
 
 pub const MAX_PITCH: f64 = 89.9;
-pub const MIN_FOV: f64 = 5.0;
+/// Narrow enough to look at single pixels of a 16K latlong: 0.5° over a 1300-pixel-tall view is
+/// about 57 view pixels per latlong pixel. (5° stopped the zoom at about 570% there.)
+pub const MIN_FOV: f64 = 0.5;
 pub const MAX_FOV: f64 = 150.0;
 
 impl Default for Camera {
@@ -105,6 +107,10 @@ pub struct ViewProjection {
     /// tan(fov / 2) / (h / 2): view-plane units per view pixel.
     k: f64,
     mode: Mode,
+    /// Shown mirrored left to right (a perspective view only): see [`Self::mirrored`].
+    mirror: bool,
+    /// A perspective view turned about its view direction (degrees): see [`Self::rolled`].
+    roll: f64,
 }
 
 impl ViewProjection {
@@ -112,7 +118,7 @@ impl ViewProjection {
         let cam = cam.normalized();
         let (w, h) = (w.max(1.0), h.max(1.0));
         let k = (cam.fov.to_radians() / 2.0).tan() / (h / 2.0);
-        ViewProjection { cam, w, h, basis: cam.basis(), k, mode: Mode::Perspective }
+        ViewProjection { cam, w, h, basis: cam.basis(), k, mode: Mode::Perspective, mirror: false, roll: 0.0 }
     }
 
     /// A rotated latlong view `w` × `h` pixels: an `iw` × `ih` panorama turned by `yaw`,
@@ -141,7 +147,7 @@ impl ViewProjection {
             src: [yaw, pitch, roll, scale, center_v, iw, ih],
             shift: (pitch == 0.0 && roll == 0.0).then_some(yaw / 360.0),
         };
-        ViewProjection { cam, w, h, basis: rolled_basis(yaw, pitch, roll), k: 1.0, mode }
+        ViewProjection { cam, w, h, basis: rolled_basis(yaw, pitch, roll), k: 1.0, mode, mirror: false, roll: 0.0 }
     }
 
     /// The view described by a `"projection"` object of the projected commands: `{"yaw",
@@ -154,7 +160,41 @@ impl ViewProjection {
             let (iw, ih) = (g("docWidth", 2.0), g("docHeight", 1.0));
             return Self::latlong(g("yaw", 0.0), g("pitch", 0.0), g("roll", 0.0), w, h, iw, ih, g("scale", 0.0), g("centerY", ih / 2.0));
         }
-        Self::new(Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) }, w, h)
+        let mirror = q.get("mirror").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        Self::new(Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) }, w, h).rolled(g("roll", 0.0)).mirrored(mirror)
+    }
+
+    /// This perspective view turned `roll` degrees about its view direction (positive turns the
+    /// picture clockwise, as [`rolled_basis`]): a shot camera looked through with its roll. A
+    /// rotated latlong is unchanged (it has its own roll).
+    pub fn rolled(mut self, roll: f64) -> Self {
+        if !matches!(self.mode, Mode::Perspective) || !roll.is_finite() {
+            return self;
+        }
+        let roll = wrap_deg(roll);
+        self.basis = rolled_basis(self.cam.yaw, self.cam.pitch, roll);
+        if self.mirror {
+            self.basis[1] = self.basis[1].map(|v| -v);
+        }
+        self.roll = roll;
+        self
+    }
+
+    /// This perspective view mirrored left to right when `on`: what a camera inside a sphere
+    /// textured with the latlong sees in Nuke (its Sphere shows the panorama mirrored from
+    /// inside), so a shot camera looked through matches its plate. The right axis turns round;
+    /// a rotated latlong is unchanged.
+    pub fn mirrored(mut self, on: bool) -> Self {
+        if on && !self.mirror && matches!(self.mode, Mode::Perspective) {
+            self.basis[1] = self.basis[1].map(|v| -v);
+            self.mirror = true;
+        }
+        self
+    }
+
+    /// Whether this view is shown mirrored ([`Self::mirrored`]).
+    pub fn is_mirrored(&self) -> bool {
+        self.mirror
     }
 
     /// The `"projection"` object [`Self::from_json`] reads back as this view.
@@ -164,7 +204,16 @@ impl ViewProjection {
                 "kind": "latlong", "yaw": yaw, "pitch": pitch, "roll": roll, "scale": scale,
                 "centerY": cy, "docWidth": iw, "docHeight": ih, "width": self.w, "height": self.h,
             }),
-            Mode::Perspective => serde_json::json!({"yaw": self.cam.yaw, "pitch": self.cam.pitch, "fov": self.cam.fov, "width": self.w, "height": self.h}),
+            Mode::Perspective => {
+                let mut j = serde_json::json!({"yaw": self.cam.yaw, "pitch": self.cam.pitch, "fov": self.cam.fov, "width": self.w, "height": self.h});
+                if self.mirror {
+                    j["mirror"] = serde_json::json!(true);
+                }
+                if self.roll != 0.0 {
+                    j["roll"] = serde_json::json!(self.roll);
+                }
+                j
+            }
         }
     }
 
@@ -173,7 +222,7 @@ impl ViewProjection {
     pub fn resized(&self, w: f64, h: f64) -> Self {
         match self.mode {
             Mode::Latlong { src: [yaw, pitch, roll, scale, cy, iw, ih], .. } => Self::latlong(yaw, pitch, roll, w, h, iw, ih, scale * w / self.w, cy),
-            Mode::Perspective => Self::new(self.cam, w, h),
+            Mode::Perspective => Self::new(self.cam, w, h).rolled(self.roll).mirrored(self.mirror),
         }
     }
 
@@ -183,7 +232,7 @@ impl ViewProjection {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let src = match self.mode {
             Mode::Latlong { src, .. } => src,
-            Mode::Perspective => [self.cam.yaw, self.cam.pitch, self.cam.fov, 0.0, 0.0, 0.0, -1.0],
+            Mode::Perspective => [self.cam.yaw, self.cam.pitch, self.cam.fov, self.roll, 0.0, 0.0, if self.mirror { -2.0 } else { -1.0 }],
         };
         for v in src.iter().chain([self.w, self.h].iter()) {
             v.to_bits().hash(&mut h);
@@ -470,8 +519,73 @@ pub fn view_rect_to_equirect(p: &ViewProjection, r: [f64; 4], iw: u32, ih: u32, 
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_rolled_view_turns_about_its_centre_and_keeps_its_roll() {
+        let p = ViewProjection::new(Camera { yaw: 20.0, pitch: 15.0, fov: 60.0 }, 800.0, 600.0);
+        let r = p.rolled(90.0);
+        // The centre looks the same way; turned a quarter, the view's up is the plain view's
+        // right: the pixel above the centre shows what was right of it.
+        assert_eq!(r.view_to_dir(400.0, 300.0), p.view_to_dir(400.0, 300.0));
+        let up = r.view_to_dir(400.0, 200.0);
+        let right = p.view_to_dir(500.0, 300.0);
+        assert!(up.iter().zip(&right).all(|(a, b)| (a - b).abs() < 1e-9), "{up:?} {right:?}");
+        let back = r.dir_to_view(up).unwrap();
+        assert!((back[0] - 400.0).abs() < 1e-9 && (back[1] - 200.0).abs() < 1e-9);
+        // Kept through JSON, resizing and the key; with a mirror both hold, whichever first.
+        let j = ViewProjection::from_json(&r.to_json(), 800.0, 600.0);
+        assert!(j.key() == r.key() && r.key() != p.key());
+        assert_eq!(j.view_to_dir(123.0, 456.0), r.view_to_dir(123.0, 456.0));
+        let half = r.resized(400.0, 300.0).view_to_dir(200.0, 100.0);
+        assert!(half.iter().zip(&up).all(|(a, b)| (a - b).abs() < 1e-12));
+        let a = p.rolled(30.0).mirrored(true);
+        let b = p.mirrored(true).rolled(30.0);
+        assert_eq!(a.view_to_dir(100.0, 50.0), b.view_to_dir(100.0, 50.0));
+        assert!(b.is_mirrored());
+        assert_eq!(ViewProjection::from_json(&a.to_json(), 800.0, 600.0).view_to_dir(100.0, 50.0), a.view_to_dir(100.0, 50.0));
+        // No roll writes no key, as before.
+        assert!(p.to_json().get("roll").is_none());
+    }
+
+    #[test]
+    fn a_mirrored_view_shows_the_same_direction_left_for_right() {
+        let p = ViewProjection::new(Camera { yaw: 30.0, pitch: 10.0, fov: 60.0 }, 800.0, 600.0);
+        let m = p.mirrored(true);
+        assert!(m.is_mirrored() && !p.is_mirrored());
+        // The centre looks the same way; a pixel left of it looks where the plain view's
+        // pixel as far right does, and back.
+        assert_eq!(m.view_to_dir(400.0, 300.0), p.view_to_dir(400.0, 300.0));
+        let d = m.view_to_dir(250.0, 200.0);
+        let q = p.view_to_dir(550.0, 200.0);
+        assert!(d.iter().zip(&q).all(|(a, b)| (a - b).abs() < 1e-12));
+        let back = m.dir_to_view(d).unwrap();
+        assert!((back[0] - 250.0).abs() < 1e-9 && (back[1] - 200.0).abs() < 1e-9);
+        // It survives JSON, resizing and the key; mirroring twice is still mirrored once.
+        let j = ViewProjection::from_json(&m.to_json(), 800.0, 600.0);
+        assert!(j.is_mirrored() && j.key() == m.key() && m.key() != p.key());
+        assert!(m.resized(400.0, 300.0).is_mirrored());
+        assert_eq!(m.mirrored(true).view_to_dir(250.0, 200.0), d);
+        assert!(!ViewProjection::from_json(&p.to_json(), 800.0, 600.0).is_mirrored());
+        // A rotated latlong isn't mirrored.
+        assert!(!ViewProjection::latlong(0.0, 0.0, 0.0, 800.0, 400.0, 720.0, 360.0, 0.0, 180.0).mirrored(true).is_mirrored());
+    }
+
     fn close(a: f64, b: f64, e: f64) -> bool {
         (a - b).abs() <= e
+    }
+
+    #[test]
+    fn a_narrow_field_of_view_still_maps_single_pixels() {
+        // Zoomed far in on a 16K latlong: neighbouring view pixels land a small, even step apart.
+        let p = ViewProjection::new(Camera { yaw: 30.0, pitch: 10.0, fov: MIN_FOV }, 1600.0, 1300.0);
+        let (iw, ih) = (16384.0, 8192.0);
+        let a = p.view_to_equirect(800.0, 650.0, iw, ih);
+        let b = p.view_to_equirect(801.0, 650.0, iw, ih);
+        let c = p.view_to_equirect(802.0, 650.0, iw, ih);
+        let (d1, d2) = (b[0] - a[0], c[0] - b[0]);
+        assert!(d1 > 0.0 && d1 < 0.05 && (d1 - d2).abs() < 1e-6, "{d1} {d2}");
+        // And back.
+        let v = p.equirect_to_view(b[0], b[1], iw, ih).unwrap();
+        assert!((v[0] - 801.0).abs() < 1e-4 && (v[1] - 650.0).abs() < 1e-4, "{v:?}");
     }
 
     #[test]
@@ -668,7 +782,7 @@ mod tests {
         assert_eq!(wrap_deg(190.0), -170.0);
         assert_eq!(wrap_deg(-180.0), 180.0);
         assert_eq!(wrap_deg(540.0), 180.0);
-        let c = Camera { yaw: 725.0, pitch: 120.0, fov: 1.0 }.normalized();
+        let c = Camera { yaw: 725.0, pitch: 120.0, fov: 0.1 }.normalized();
         assert!(close(c.yaw, 5.0, 1e-9) && c.pitch == MAX_PITCH && c.fov == MIN_FOV);
     }
 

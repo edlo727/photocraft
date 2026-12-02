@@ -289,6 +289,7 @@ pub(crate) fn doc_m(d: &Document, sink: &mut dyn Sink) -> Result<DocM> {
         notes: d.notes.clone(),
         text_styles: d.text_styles.clone(),
         slices: d.slices.clone(),
+        spherical: d.spherical.as_deref().map(str::to_string),
     })
 }
 
@@ -723,6 +724,7 @@ impl Loader<'_> {
             notes: m.notes.clone(),
             text_styles: m.text_styles.clone(),
             slices,
+            spherical: m.spherical.as_deref().map(Arc::from),
         })
     }
 

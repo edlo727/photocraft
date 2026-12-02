@@ -443,6 +443,7 @@ mod tests {
 #[cfg(test)]
 mod fills {
     use super::*;
+    use crate::equirect::Camera;
 
     #[test]
     fn gradient_and_bucket_run_in_the_view_on_f32() {
@@ -472,7 +473,7 @@ mod fills {
 #[cfg(test)]
 mod realistic {
     use super::*;
-    use crate::equirect::rotation_between;
+    use crate::equirect::{Camera, rotation_between};
 
     /// Ed's material, scaled: a 4096×2048 F32 latlong (multi-tile) with a gradient, per-pixel
     /// noise, HDR sky up to ~30 and a dark blemish.

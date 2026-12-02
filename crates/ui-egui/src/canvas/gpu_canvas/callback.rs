@@ -141,7 +141,11 @@ impl CanvasCallback {
             p.center[0],
             p.center[1],
             f32::from(p.channel.min(5)),
-            0.0,
+            // The perspective view's roll (radians; `fs_proj`).
+            match p.projection {
+                Some(super::ProjectionParams { latlong: None, roll, .. }) if roll.is_finite() => roll.to_radians(),
+                _ => 0.0,
+            },
             0.0,
             0.0,
             proj[0],
@@ -151,7 +155,8 @@ impl CanvasCallback {
             proj[4],
             proj[5],
             lat[0],
-            0.0,
+            // The perspective view mirrored (`fs_proj`).
+            if matches!(p.projection, Some(super::ProjectionParams { mirror: true, latlong: None, .. })) { 1.0 } else { 0.0 },
             lat[1],
             lat[2],
             lat[3],
