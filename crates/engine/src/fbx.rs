@@ -222,10 +222,10 @@ impl Reader<'_> {
                     return Err("an FBX array is the wrong length".into());
                 }
                 let p = match t {
-                    b'f' => Prop::Nums(data.chunks_exact(4).map(|c| f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect()),
-                    b'd' => Prop::Nums(data.chunks_exact(8).map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
-                    b'l' => Prop::Ids(data.chunks_exact(8).map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
-                    b'i' => Prop::Ids(data.chunks_exact(4).map(|c| i64::from(i32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect()),
+                    b'f' => Prop::Nums(data.as_chunks::<4>().0.iter().map(|c| f64::from(f32::from_le_bytes(*c))).collect()),
+                    b'd' => Prop::Nums(data.as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c)).collect()),
+                    b'l' => Prop::Ids(data.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect()),
+                    b'i' => Prop::Ids(data.as_chunks::<4>().0.iter().map(|c| i64::from(i32::from_le_bytes(*c))).collect()),
                     _ => Prop::Other,
                 };
                 Ok((p, next))

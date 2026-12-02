@@ -169,7 +169,7 @@ pub(crate) fn thumbnail(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize) 
     // width, so a rect shorter than the image would let it spill over the controls around it.
     let aspect = size.height.max(1) as f32 / size.width.max(1) as f32;
     let full = ui.available_width().max(60.0);
-    let h = (full * aspect).min(220.0).max(20.0);
+    let h = (full * aspect).clamp(20.0, 220.0);
     let w = (h / aspect).min(full);
     let (row, _) = ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
     let rect = egui::Rect::from_center_size(row.center(), egui::vec2(w, w * aspect));

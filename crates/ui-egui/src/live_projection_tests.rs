@@ -136,7 +136,7 @@ fn a_drag_shows_a_live_preview_and_commits_on_release() {
     h.event(Event::PointerButton { pos: c + vec2(80.0, 0.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(3);
     assert!(h.state().projection_live.is_none());
-    assert!(h.state().ui.status_error == false, "{}", h.state().ui.status);
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
 }
 
 fn drag(h: &mut Harness<'_, PhotocraftApp>, from: egui::Pos2, to: egui::Pos2, modifiers: Modifiers) {

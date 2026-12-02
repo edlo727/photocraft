@@ -358,8 +358,9 @@ pub fn homography(from: [[f64; 2]; 4], to: [[f64; 2]; 4]) -> Option<[f64; 9]> {
         for r in 0..8 {
             if r != c {
                 let f = a[r][c] / a[c][c];
-                for k in c..9 {
-                    a[r][k] -= f * a[c][k];
+                let pivot = a[c];
+                for (v, p) in a[r].iter_mut().zip(&pivot).skip(c) {
+                    *v -= f * p;
                 }
             }
         }
@@ -709,7 +710,7 @@ impl XformPreview {
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
             }
         }
-        (x0 < x1).then(|| [x0 as f64, y0 as f64, x1 as f64, y1 as f64])
+        (x0 < x1).then_some([x0 as f64, y0 as f64, x1 as f64, y1 as f64])
     }
 
     /// Each view pixel: whether its own content is cleared, and the direction it now shows.

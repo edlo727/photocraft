@@ -661,20 +661,17 @@ pub fn draw_guides_projected(app: &PhotocraftApp, painter: &egui::Painter, doc: 
             for i in 0..=n {
                 let s = i as f64 / n as f64;
                 let q = if vertical { to(p, s * h) } else { to(s * w, p) };
-                match q {
-                    Some(q) => {
-                        let cur = runs.last_mut().unwrap();
+                match (q, runs.last_mut()) {
+                    (Some(q), Some(cur)) => {
                         if cur.last().is_some_and(|l| (*l - q).length() > jump) {
                             runs.push(vec![q]);
                         } else {
                             cur.push(q);
                         }
                     }
-                    None => {
-                        if !runs.last().unwrap().is_empty() {
-                            runs.push(Vec::new());
-                        }
-                    }
+                    (Some(q), None) => runs.push(vec![q]),
+                    (None, Some(cur)) if !cur.is_empty() => runs.push(Vec::new()),
+                    (None, _) => {}
                 }
             }
             for r in runs.into_iter().filter(|r| r.len() > 1) {

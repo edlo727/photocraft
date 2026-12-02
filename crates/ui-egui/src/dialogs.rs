@@ -312,6 +312,44 @@ fn delete_prompt_body(ui: &mut egui::Ui, fields: &mut Fields) {
     }
 }
 
+/// The small yes/no prompts (a file changed on disk, replace, a preset group, the mask trash,
+/// rasterize): one arm in [`command_body`] and [`confirm_command`] for all of them.
+fn small_prompt(fields: &Fields) -> bool {
+    crate::disk_change_prompt::owns(fields)
+        || crate::replace_prompt::owns(fields)
+        || crate::preset_group_prompt::owns(fields)
+        || crate::mask_trash_prompt::owns(fields)
+        || crate::rasterize_prompt::owns(fields)
+}
+
+fn small_prompt_body(ui: &mut egui::Ui, fields: &mut Fields) {
+    if crate::disk_change_prompt::owns(fields) {
+        crate::disk_change_prompt::body(ui, fields);
+    } else if crate::replace_prompt::owns(fields) {
+        crate::replace_prompt::body(ui, fields);
+    } else if crate::preset_group_prompt::owns(fields) {
+        crate::preset_group_prompt::body(ui, fields);
+    } else if crate::mask_trash_prompt::owns(fields) {
+        crate::mask_trash_prompt::body(ui, fields);
+    } else {
+        crate::rasterize_prompt::body(ui, fields);
+    }
+}
+
+fn small_prompt_confirm(app: &mut PhotocraftApp, fields: &Fields) -> Result<Value, String> {
+    if crate::disk_change_prompt::owns(fields) {
+        crate::disk_change_prompt::confirm(app, fields)
+    } else if crate::replace_prompt::owns(fields) {
+        crate::replace_prompt::confirm(app)
+    } else if crate::preset_group_prompt::owns(fields) {
+        crate::preset_group_prompt::confirm(app, fields)
+    } else if crate::mask_trash_prompt::owns(fields) {
+        crate::mask_trash_prompt::confirm(app, fields)
+    } else {
+        crate::rasterize_prompt::confirm(app, fields)
+    }
+}
+
 fn command_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, d: &Dialog, fields: &mut Fields, id: egui::Id, interactive: bool) -> Option<bool> {
     let mut outcome: Option<bool> = None;
     match d.kind {
@@ -330,17 +368,13 @@ fn command_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, d: &Dialog, fields: 
         _ if crate::channel_options_ui::owns_new_spot(fields) => crate::channel_options_ui::new_spot_body(ui, fields),
         _ if crate::shape_dialog::owns(fields) => crate::shape_dialog::body(app, ui, fields),
         _ if delete_prompt(fields) => delete_prompt_body(ui, fields),
-        _ if crate::disk_change_prompt::owns(fields) => crate::disk_change_prompt::body(ui, fields),
-        _ if crate::replace_prompt::owns(fields) => crate::replace_prompt::body(ui, fields),
-        _ if crate::preset_group_prompt::owns(fields) => crate::preset_group_prompt::body(ui, fields),
+        _ if small_prompt(fields) => small_prompt_body(ui, fields),
         _ if crate::actions::owns_stop_message(fields) => crate::actions::stop_message_body(ui, fields),
         _ if crate::actions::owns_insert_stop(fields) => crate::actions::insert_stop_body(ui, fields),
         _ if crate::actions::menu_item::owns(fields) => crate::actions::menu_item::body(ui, fields),
         _ if crate::actions::owns_new_set(fields) => crate::actions::new_set_body(ui, fields),
         _ if crate::actions::playback::owns(fields) => crate::actions::playback::body(ui, fields),
         _ if crate::new_layer_ui::owns(fields) => crate::new_layer_ui::body(ui, fields),
-        _ if crate::mask_trash_prompt::owns(fields) => crate::mask_trash_prompt::body(ui, fields),
-        _ if crate::rasterize_prompt::owns(fields) => crate::rasterize_prompt::body(ui, fields),
         _ if crate::duplicate_layer_ui::owns(fields) => crate::duplicate_layer_ui::body(app, ui, fields),
         _ if crate::stack_dialog::owns(fields) => crate::stack_dialog::body(app, ui, fields, d.id),
         _ if crate::tool_reset::owns(fields) => crate::tool_reset::body(ui),
@@ -1155,16 +1189,12 @@ fn confirm_command(app: &mut PhotocraftApp, d: Dialog) -> Result<Value, String> 
         _ if crate::channel_options_ui::owns_new_spot(&d.fields) => crate::channel_options_ui::confirm_new_spot(app, &d.fields),
         _ if crate::shape_dialog::owns(&d.fields) => crate::shape_dialog::confirm(app, &d.fields),
         _ if crate::delete_layer_prompt::owns(&d.fields) => crate::delete_layer_prompt::confirm(app, &d.fields),
-        _ if crate::disk_change_prompt::owns(&d.fields) => crate::disk_change_prompt::confirm(app, &d.fields),
-        _ if crate::replace_prompt::owns(&d.fields) => crate::replace_prompt::confirm(app),
-        _ if crate::preset_group_prompt::owns(&d.fields) => crate::preset_group_prompt::confirm(app, &d.fields),
+        _ if small_prompt(&d.fields) => small_prompt_confirm(app, &d.fields),
         _ if crate::actions::owns_stop_message(&d.fields) => crate::actions::stop_message_confirm(app, &d.fields),
         _ if crate::actions::owns_insert_stop(&d.fields) => crate::actions::insert_stop_confirm(app, &d.fields),
         _ if crate::actions::owns_new_set(&d.fields) => crate::actions::new_set_confirm(app, &d.fields),
         _ if crate::actions::playback::owns(&d.fields) => crate::actions::playback::confirm(app, &d.fields),
         _ if crate::new_layer_ui::owns(&d.fields) => crate::new_layer_ui::confirm(app, &d.fields),
-        _ if crate::mask_trash_prompt::owns(&d.fields) => crate::mask_trash_prompt::confirm(app, &d.fields),
-        _ if crate::rasterize_prompt::owns(&d.fields) => crate::rasterize_prompt::confirm(app, &d.fields),
         _ if crate::duplicate_layer_ui::owns(&d.fields) => crate::duplicate_layer_ui::confirm(app, &d.fields),
         _ if crate::stack_dialog::owns(&d.fields) => crate::stack_dialog::confirm(app, &d.fields),
         _ if crate::tool_reset::owns(&d.fields) => crate::tool_reset::confirm(app),

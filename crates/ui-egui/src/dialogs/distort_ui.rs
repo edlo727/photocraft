@@ -197,7 +197,8 @@ impl PreviewDisplay {
         Self((!p.is_identity()).then_some(p))
     }
 
-    /// Leaves every value alone (an integer document with nothing to convert).
+    /// Leaves every value alone (an integer document with nothing to convert): for tests.
+    #[cfg(test)]
     pub(crate) fn identity() -> Self {
         Self(None)
     }

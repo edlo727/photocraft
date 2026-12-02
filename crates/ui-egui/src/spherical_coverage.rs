@@ -1296,7 +1296,7 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize) {
         ui.label(egui::RichText::new(tl!("Plate")).size(11.5));
         let current =
             PLATES.iter().find(|(_, a)| (a - c.aspect).abs() < 0.005).map_or_else(|| format!("{} ({:.3})", tl!("Custom"), c.aspect), |(n, _)| (*n).to_string());
-        egui::ComboBox::from_id_salt("pc-coverage-plate").selected_text(current).width(150.0).show_ui(ui, |ui| {
+        craft_ui::ComboBox::from_id_salt("pc-coverage-plate").selected_text(current).width(150.0).show_ui(ui, |ui| {
             for (n, a) in PLATES {
                 if ui.selectable_label((a - c.aspect).abs() < 0.005, format!("{n}  ({a:.3})")).clicked() {
                     c.aspect = a;
@@ -1623,7 +1623,7 @@ fn import_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
             egui::Grid::new("pc-coverage-import-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 if d.abc && d.cams.len() > 1 {
                     ui.label(tl!("Camera"));
-                    egui::ComboBox::from_id_salt("pc-coverage-import-camera")
+                    craft_ui::ComboBox::from_id_salt("pc-coverage-import-camera")
                         .selected_text(d.cams.get(d.pick).map_or("", |c| c.path.as_str()).to_string())
                         .show_ui(ui, |ui| {
                             for (i, c) in d.cams.iter().enumerate() {
@@ -1633,9 +1633,9 @@ fn import_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     ui.end_row();
                 }
                 if d.abc {
-                    ui.label(tl!("Frame Rate")).on_hover_text(tl!("Alembic stores seconds: the frame rate turns them into frame numbers"));
+                    ui.label(tl!("Frame Rate")).on_hover_text(tl!("Alembic and FBX store seconds: the frame rate turns them into frame numbers"));
                     ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("pc-coverage-import-fps").selected_text(format!("{}", d.fps)).width(80.0).show_ui(ui, |ui| {
+                        craft_ui::ComboBox::from_id_salt("pc-coverage-import-fps").selected_text(format!("{}", d.fps)).width(80.0).show_ui(ui, |ui| {
                             for r in RATES {
                                 ui.selectable_value(&mut d.fps, r, format!("{r}"));
                             }
@@ -1652,7 +1652,7 @@ fn import_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 ui.end_row();
                 if !d.abc {
                     ui.label(tl!("Rotation Order")).on_hover_text(tl!("The camera's rotation order in Nuke (its Rotation Order knob)"));
-                    egui::ComboBox::from_id_salt("pc-coverage-import-order").selected_text(ORDERS.get(d.order).copied().unwrap_or("ZXY")).show_ui(ui, |ui| {
+                    craft_ui::ComboBox::from_id_salt("pc-coverage-import-order").selected_text(ORDERS.get(d.order).copied().unwrap_or("ZXY")).show_ui(ui, |ui| {
                         for (i, o) in ORDERS.iter().enumerate() {
                             ui.selectable_value(&mut d.order, i, if i == 0 { format!("{o} (Nuke)") } else { (*o).to_string() });
                         }

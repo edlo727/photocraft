@@ -97,7 +97,7 @@ impl ProjectedTool {
             None => None,
         };
         let history = cmd == "paint.historyBrush";
-        let src_proj = if history { Some(proj.clone()) } else { rotation.map(|r| proj.rotated(&r)) };
+        let src_proj = if history { Some(proj) } else { rotation.map(|r| proj.rotated(&r)) };
         let history_src = if history { Some(crate::retouch_cmds::history_source(s, layer, &params, &cmd)?) } else { None };
         let source_half = Rect::new(view.x1, 0, 2 * view.x1, view.y1);
         // Real HDR latlongs carry `inf` (the sun) and `NaN` pixels: the healing solves and patch
@@ -289,7 +289,7 @@ pub fn projected_tool(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("no points"));
     }
     let (post, damage) = t.run(&points)?;
-    let (layer, params, proj, pre, label) = (t.layer, t.params.clone(), t.proj.clone(), t.pre, t.label);
+    let (layer, params, proj, pre, label) = (t.layer, t.params.clone(), t.proj, t.pre, t.label);
     let dmg = s.edit(label, |doc, _| {
         let (iw, ih) = (doc.size.width as i32, doc.size.height as i32);
         if damage.is_empty() {

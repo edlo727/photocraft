@@ -375,8 +375,9 @@ fn projection_lod_is_sharp_off_centre_and_only_blurs_at_the_poles() {
 
 #[test]
 fn view_uniform_packs_rotation() {
-    assert_eq!(VIEW_FLOATS, 44);
-    assert_eq!(VIEW_UNIFORM_SIZE, 176);
+    // 14 vec4s: the flat canvas's 9 (`a`–`i`) and the live projection's 5 (`j`–`n`).
+    assert_eq!(VIEW_FLOATS, 56);
+    assert_eq!(VIEW_UNIFORM_SIZE, 224);
     assert_eq!(VIEW_FLOATS * 4, VIEW_UNIFORM_SIZE as usize);
     assert!(gpu_view_ok(false, 0.0, 1.0));
     assert!(gpu_view_ok(false, 45.0_f32.to_radians(), 1.0));

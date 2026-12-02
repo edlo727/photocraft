@@ -2373,6 +2373,71 @@ fn update_polygon_camera(app: &mut PhotocraftApp, ctx: &egui::Context, (idx, pri
     }
 }
 
+/// Space held while drawing (`reposition`): a crop frame, a pen path or a marquee, lasso or
+/// shape being dragged moves instead. Returns whether something is being drawn.
+fn hold_to_reposition(app: &mut PhotocraftApp, reposition: bool) -> bool {
+    let mut drawing = crate::crop_ui::active(app);
+    if let Some(pen) = app.ui.pen.as_mut().filter(|pen| pen.dragging && !pen.curvature) {
+        pen.reposition = reposition;
+        drawing = true;
+    }
+    if let Some(d) = app.drag.as_mut().filter(|d| crate::hold_keys::repositions(d.tool)) {
+        d.reposition = reposition;
+        drawing = true;
+    }
+    drawing
+}
+
+/// Whether the pointer navigates `rect` directly this frame: pressed on it, or a wheel or pinch
+/// over it (read through `wheel_owner`, the canvas's one reader).
+fn direct_input(app: &PhotocraftApp, ctx: &egui::Context, rect: Rect, wheel_owner: egui::Id) -> bool {
+    let (pointer_here, hover_here) = ctx.input(|i| {
+        (
+            (i.pointer.any_pressed() || i.pointer.any_down()) && i.pointer.press_origin().is_some_and(|p| rect.contains(p)),
+            i.pointer.hover_pos().is_some_and(|p| rect.contains(p)),
+        )
+    });
+    let prefs = app.session.prefs();
+    pointer_here
+        || (hover_here
+            && crate::wheel_nav::read_with(
+                ctx,
+                prefs.general.zoom_with_scroll_wheel,
+                prefs.enhanced_controls.zoom_with_trackpad_pinch,
+                prefs.general.animated_zoom,
+                wheel_owner,
+                hover_here,
+                false,
+                prefs.enhanced_controls.touch_gestures,
+            )
+            .is_some())
+}
+
+/// [`canvas_view`] for a view in View › Equirectangular Live Projection (`ppp`, and the
+/// display it is on).
+fn projection_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect, view: View, (ppp, output): (f32, Option<u32>), primary: bool) -> View {
+    // Pen pressure, tilt and the eraser end for this frame, as for the flat canvas: without it
+    // a projection stroke read whatever the pen last reported on the flat canvas (often a lifted
+    // pen's zero, which painted nothing).
+    app.stylus.use_pressure = app.session.prefs().tools.use_tablet_pressure;
+    let curve = app.session.prefs().tools.pressure_curve.clone();
+    app.stylus.set_pressure_curve(&curve);
+    app.stylus.update_for_frame(ui.ctx().cumulative_frame_nr(), &ui.input(|i| i.events.clone()));
+    crate::stylus::Stylus::sync_eraser_tool(app);
+    let view = crate::live_projection::canvas(app, ui, idx, rect, view, ppp, output);
+    // The canvas popups the flat canvas draws at its end (its tool context menu, the layer
+    // picker) are drawn here too, or a right-click opens one that never shows.
+    crate::layer_pick_ui::show(app, &ui.ctx().clone());
+    crate::canvas_tool_menu::show(app, &ui.ctx().clone());
+    // The primary canvas owns `app.ui.views[idx]` (the write-back at the end of
+    // [`canvas_view`] is skipped here), so the camera must be stored now or the next frame
+    // starts over.
+    if primary && let Some(v) = app.ui.views.get_mut(idx) {
+        *v = view.clone();
+    }
+    view
+}
+
 pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect, mut view: View, primary: bool) -> View {
     // The option is saved with the tool options; the GPU canvas reads a process-wide flag.
     crate::view_cmds::sync_float_display(app);
@@ -2411,26 +2476,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     let wheel_owner = ui.scope_id().with(("canvas-wheel", idx));
     // Direct navigation starts from the authoritative camera. This also means a click or drag
     // never maps through a camera that is still moving under the pointer.
-    let (pointer_here, hover_here) = ctx.input(|i| {
-        (
-            (i.pointer.any_pressed() || i.pointer.any_down()) && i.pointer.press_origin().is_some_and(|p| rect.contains(p)),
-            i.pointer.hover_pos().is_some_and(|p| rect.contains(p)),
-        )
-    });
-    let direct_input = pointer_here
-        || (hover_here
-            && crate::wheel_nav::read_with(
-                &ctx,
-                app.session.prefs().general.zoom_with_scroll_wheel,
-                app.session.prefs().enhanced_controls.zoom_with_trackpad_pinch,
-                app.session.prefs().general.animated_zoom,
-                wheel_owner,
-                hover_here,
-                false,
-                app.session.prefs().enhanced_controls.touch_gestures,
-            )
-            .is_some());
-    if direct_input {
+    if direct_input(app, &ctx, rect, wheel_owner) {
         view.zoom_animating = false;
         view.zoom_anchor = None;
     }
@@ -2439,25 +2485,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     // View › Equirectangular Live Projection draws and handles input on its own.
     if view.projection.is_some() {
         view.doc_size = size;
-        // Pen pressure, tilt and the eraser end for this frame, as below for the flat canvas:
-        // without it a projection stroke read whatever the pen last reported on the flat
-        // canvas (often a lifted pen's zero, which painted nothing).
-        app.stylus.use_pressure = app.session.prefs().tools.use_tablet_pressure;
-        let curve = app.session.prefs().tools.pressure_curve.clone();
-        app.stylus.set_pressure_curve(&curve);
-        app.stylus.update_for_frame(ui.ctx().cumulative_frame_nr(), &ui.input(|i| i.events.clone()));
-        crate::stylus::Stylus::sync_eraser_tool(app);
-        let view = crate::live_projection::canvas(app, ui, idx, rect, view, ppp, output);
-        // The canvas popups the flat canvas draws at its end (its tool context menu, the layer
-        // picker) are drawn here too, or a right-click opens one that never shows.
-        crate::layer_pick_ui::show(app, &ui.ctx().clone());
-        crate::canvas_tool_menu::show(app, &ui.ctx().clone());
-        // The primary canvas owns `app.ui.views[idx]` (the write-back at the end of this function
-        // is skipped here), so the camera must be stored now or the next frame starts over.
-        if primary && let Some(v) = app.ui.views.get_mut(idx) {
-            *v = view.clone();
-        }
-        return view;
+        return projection_view(app, ui, idx, rect, view, (ppp, output), primary);
     }
     let aspect = sync_view_to_document(app, &ctx, &mut view, &doc, rect, ppp);
     update_polygon_camera(app, &ctx, (idx, primary), rect, &mut view, ppp, aspect);
@@ -2547,15 +2575,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     // Zoom never reach `tool_event`, so this is the one place that sees every tool.
     crate::crop_ui::end_drag_on_leave(app);
     crate::crop_ui::ensure_frame(app);
-    let mut drawing = crate::crop_ui::active(app);
-    if let Some(pen) = app.ui.pen.as_mut().filter(|pen| pen.dragging && !pen.curvature) {
-        pen.reposition = reposition;
-        drawing = true;
-    }
-    if let Some(d) = app.drag.as_mut().filter(|d| crate::hold_keys::repositions(d.tool)) {
-        d.reposition = reposition;
-        drawing = true;
-    }
+    let drawing = hold_to_reposition(app, reposition);
     let temporary = crate::hold_keys::for_frame(app, &ctx, drawing || crate::type_transform::active(app));
     let space_pan = temporary == Some(crate::hold_keys::Temporary::Hand);
     let middle = ui.input(|i| i.pointer.middle_down());

@@ -203,7 +203,7 @@ pub fn move_tool(
         // Shift: turn about the vertical axis only (a pure longitude shift, which the commit
         // also does fastest on a 20k latlong).
         let nq = if ctx.input(|i| i.modifiers.shift) {
-            let a = (end[0].atan2(end[2]) - start[0].atan2(start[2])) as f64;
+            let a = end[0].atan2(end[2]) - start[0].atan2(start[2]);
             let (sn, cs) = a.sin_cos();
             [[cs, 0.0, sn], [0.0, 1.0, 0.0], [-sn, 0.0, cs]]
         } else {

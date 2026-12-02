@@ -161,8 +161,11 @@ fn core() -> [f64; 16] {
     c
 }
 
+/// One transform of [`archive`]: its name, op codes and each sample's values.
+type XformSpec<'a> = (&'a str, Vec<u8>, Vec<Vec<f64>>);
+
 /// An archive: top object → `xforms` nested (outermost first) → `camShape`.
-fn archive(xforms: &[(&str, Vec<u8>, Vec<Vec<f64>>)]) -> Vec<u8> {
+fn archive(xforms: &[XformSpec<'_>]) -> Vec<u8> {
     let mut w = W::new();
     let cam_props = camera_props(&mut w, &core());
     let mut inner = w.group(&[cam_props]);
@@ -233,29 +236,26 @@ fn a_matrix_op_and_a_parent_transform_combine() {
     // The camera's own xform: a matrix turning 30° about Y and moving (4, 5, 6), stored row by
     // row for row vectors (Alembic's M44d).
     let r = rotation([0.0, 1.0, 0.0], 30.0);
-    let mut m = Vec::new();
-    for i in 0..4 {
-        for j in 0..4 {
-            // Row-vector matrix = transpose; translation in the last row.
-            m.push(if i == 3 && j < 3 {
-                [4.0, 5.0, 6.0][j]
-            } else if i < 3 && j < 3 {
-                r[j][i]
-            } else if i == 3 && j == 3 {
-                1.0
-            } else {
-                0.0
-            });
-        }
-    }
+    // Row-vector matrix = transpose; translation in the last row.
+    let m: Vec<f64> = (0..16)
+        .map(|k| {
+            let (i, j) = (k / 4, k % 4);
+            match (i, j) {
+                (3, 3) => 1.0,
+                (3, j) if j < 3 => [4.0, 5.0, 6.0][j],
+                (i, j) if i < 3 && j < 3 => r[j][i],
+                _ => 0.0,
+            }
+        })
+        .collect();
     // Its parent: moved 10 along X.
     let cams = read_cameras(&archive(&[("rig", vec![0x10], vec![vec![10.0, 0.0, 0.0]]), ("cam", vec![0x30], vec![m])]), 24.0).unwrap();
     let f = &cams[0].frames[0];
     assert_eq!(cams[0].path, "/rig/cam/camShape");
     assert!(close3(f.translate, [14.0, 5.0, 6.0]), "{:?}", f.translate);
     let want = camera_axes([0.0, 30.0, 0.0], [2, 0, 1]);
-    for a in 0..3 {
-        assert!(close3(f.axes.unwrap()[a], want[a]));
+    for (got, want) in f.axes.unwrap().iter().zip(&want) {
+        assert!(close3(*got, *want));
     }
 }
 

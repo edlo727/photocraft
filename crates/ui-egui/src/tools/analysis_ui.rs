@@ -534,7 +534,7 @@ pub fn draw_markers(app: &PhotocraftApp, painter: &egui::Painter, to: &dyn Fn(f6
         for g in doc.measurement.count_groups.iter().filter(|g| g.visible) {
             let c = color32(g.color.to_rgb());
             for (i, p) in g.points.iter().enumerate() {
-                let Some(at) = to(p[0] as f64, p[1] as f64) else { continue };
+                let Some(at) = to(p[0], p[1]) else { continue };
                 painter.circle_filled(at, 1.0 + g.marker_size as f32, c);
                 let font = FontId::proportional(g.label_size as f32);
                 painter.text(at + vec2(2.0 + g.marker_size as f32, -1.0), Align2::LEFT_BOTTOM, format!("{}", i + 1), font, c);
@@ -543,7 +543,7 @@ pub fn draw_markers(app: &PhotocraftApp, painter: &egui::Painter, to: &dyn Fn(f6
     }
     if v.shows(v.show.notes) {
         for (i, n) in doc.notes.iter().enumerate() {
-            let Some(p) = to(n.position[0] as f64, n.position[1] as f64) else { continue };
+            let Some(p) = to(n.position[0], n.position[1]) else { continue };
             let r = egui::Rect::from_min_size(p, vec2(16.0, 20.0));
             let fill = color32(n.color.to_rgb());
             painter.rect_filled(r, CornerRadius::same(2), fill);
@@ -577,7 +577,7 @@ pub fn draw_markers(app: &PhotocraftApp, painter: &egui::Painter, to: &dyn Fn(f6
         _ => {}
     }
     for (i, p) in samplers.iter().enumerate() {
-        let Some(at) = to(p[0] as f64, p[1] as f64) else { continue };
+        let Some(at) = to(p[0], p[1]) else { continue };
         // A small target reticle, double-stroked so it reads on any pixel.
         for (w, c) in [(3.0, Color32::from_black_alpha(170)), (1.0, Color32::WHITE)] {
             painter.circle_stroke(at, 5.0, Stroke::new(w, c));

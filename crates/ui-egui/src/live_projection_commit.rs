@@ -31,17 +31,17 @@ pub struct Pending {
 /// Start writing finished stroke `l` (a `paint.projectedStroke` or `paint.projectedClone`,
 /// points in its params) in the
 /// background. Gives it back when it can't (the caller then runs the command as before).
-pub(super) fn start(app: &mut PhotocraftApp, l: Live, scale: f32, view: u64) -> Result<(), Live> {
+pub(super) fn start(app: &mut PhotocraftApp, l: Live, scale: f32, view: u64) -> Result<(), Box<Live>> {
     // One at a time, in order: an earlier stroke lands before this one is prepared on top.
     finish(app, true);
-    let Some(doc) = app.session.active().map(|st| st.doc.id) else { return Err(l) };
+    let Some(doc) = app.session.active().map(|st| st.doc.id) else { return Err(Box::new(l)) };
     let prepare = |app: &mut PhotocraftApp| match l.cmd {
         "paint.projectedClone" => photocraft_engine::retouch_cmds::projected_clone_job(&app.session, &l.params),
         _ => ProjectedStrokeJob::prepare(&app.session, &l.params),
     };
     let job = match with_brush_scale(app, scale, prepare) {
         Ok(job) => job,
-        Err(_) => return Err(l),
+        Err(_) => return Err(Box::new(l)),
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -59,7 +59,7 @@ pub(super) fn start(app: &mut PhotocraftApp, l: Live, scale: f32, view: u64) -> 
         })
         .is_ok();
     if !spawned {
-        return Err(l);
+        return Err(Box::new(l));
     }
     app.projection_commit = Some(Pending { live: l, doc, view, scale, rx });
     Ok(())

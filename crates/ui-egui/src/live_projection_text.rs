@@ -81,7 +81,7 @@ pub fn tool(
             commit_text(app, ctx, cam, vp, idx);
             return;
         }
-        let size = (app.ui.tool_options.type_size as f32 / ppp).max(8.0);
+        let size = (app.ui.tool_options.type_size / ppp).max(8.0);
         egui::Area::new(egui::Id::unique(("pc-live-projection-type-area", idx))).fixed_pos(t.screen - vec2(0.0, size)).order(egui::Order::Foreground).show(
             ctx,
             |ui| {

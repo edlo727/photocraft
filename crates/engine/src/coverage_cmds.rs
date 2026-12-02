@@ -412,10 +412,13 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
+/// Lines on a unit latlong (u and v from 0 to 1), each a list of points.
+pub type Outlines = Vec<Vec<[f64; 2]>>;
+
 /// The views of up to `max` evenly spread frames of camera params `p` (as for
 /// `spherical.cameraCoverage`) as outlines on a unit latlong (u and v from 0 to 1), split at the
 /// seam: the Spherical panel draws the shot's path with them. Also the frame range.
-pub fn outlines(p: &Value, max: usize) -> Result<(Vec<Vec<[f64; 2]>>, [f64; 2], usize)> {
+pub fn outlines(p: &Value, max: usize) -> Result<(Outlines, [f64; 2], usize)> {
     let s = parse(p)?;
     let n = s.views.len();
     let step = n.div_ceil(max.max(1)).max(1);
@@ -464,7 +467,7 @@ pub fn look_through(p: &Value, k: usize) -> Result<ShotView> {
     let ((axes, lens), f) = s.views.get(k).zip(s.frames.get(k)).ok_or_else(|| bad("the camera has no frames"))?;
     let d = world_to_latlong(axes[2], s.yaw_offset, s.flip);
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    if !(len > 1e-9) {
+    if len.is_nan() || len <= 1e-9 {
         return Err(bad("the camera has no view direction"));
     }
     let over = [lens.half[0].tan(), lens.half[1].tan()];
@@ -824,8 +827,8 @@ mod tests {
         let (y, h) = (b["y"].as_u64().unwrap(), b["height"].as_u64().unwrap());
         assert_eq!(b["wraps"], false);
         // About ±28.6° across and ±20° (wider at the corners' latitude) tall, a pixel of padding.
-        assert!(x >= 295 && x <= 305 && x + w >= 415 && x + w <= 425, "{x} {w}");
-        assert!(y >= 130 && y <= 142 && y + h >= 218 && y + h <= 230, "{y} {h}");
+        assert!((295..=305).contains(&x) && (415..=425).contains(&(x + w)), "{x} {w}");
+        assert!((130..=142).contains(&y) && (218..=230).contains(&(y + h)), "{y} {h}");
         let nk = b["nuke"].as_str().unwrap();
         assert!(nk.contains(&format!("translate {{{x} {}}}", 360 - y - h)), "{nk}");
         assert!(nk.contains("box {0 0 720 360}"));

@@ -188,6 +188,158 @@ fn magnetic_settings(app: &PhotocraftApp) -> photocraft_algo::magnetic::Settings
     photocraft_algo::magnetic::Settings::new(f64::from(o.magnetic_width), o.magnetic_contrast / 100.0)
 }
 
+/// What a selection tool works with this frame.
+struct Sel {
+    idx: usize,
+    tool: Tool,
+    mods: egui::Modifiers,
+    /// The view's key: a half-drawn shape belongs to it.
+    ckey: u64,
+    cam: ViewProjection,
+    /// The view's size in device pixels.
+    w: f64,
+    h: f64,
+    rect: Rect,
+    ppp: f32,
+}
+
+impl Sel {
+    fn to_view(&self, p: Pos2) -> [f64; 2] {
+        [f64::from((p.x - self.rect.min.x) * self.ppp), f64::from((p.y - self.rect.min.y) * self.ppp)]
+    }
+    fn to_screen(&self, q: [f64; 2]) -> Pos2 {
+        self.rect.min + vec2(q[0] as f32, q[1] as f32) / self.ppp
+    }
+    /// The params the view's pixels are read with (Magnetic Lasso, Quick Selection).
+    fn projection_params(&self, app: &PhotocraftApp) -> serde_json::Value {
+        json!({"projection": proj_json(self.cam, self.w, self.h), "sampleAllLayers": app.ui.tool_options.sample_all.get(self.tool)})
+    }
+}
+
+/// The Magnetic Lasso: a click starts or fastens, the pointer traces the edge, ↩ or a
+/// double-click closes, ⌫ unfastens, Esc drops.
+fn magnetic(app: &mut PhotocraftApp, ctx: &egui::Context, response: &egui::Response, s: &Sel) {
+    let (idx, tool, mods, ckey, cam, w, h, ppp) = (s.idx, s.tool, s.mods, s.ckey, s.cam, s.w, s.h, s.ppp);
+    let to_view = |p: Pos2| s.to_view(p);
+    let to_screen = |q: [f64; 2]| s.to_screen(q);
+    let projection_params = |app: &PhotocraftApp| s.projection_params(app);
+    let press = (response.clicked() || response.drag_started_by(egui::PointerButton::Primary)).then(|| response.interact_pointer_pos()).flatten();
+    let st = magnetic_settings(app);
+    if let Some(p) = press {
+        let q = to_view(p);
+        if app.projection_select.is_none() {
+            let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), q, ckey);
+            match photocraft_engine::projected_select::ViewPixels::new(&app.session, &projection_params(app)) {
+                Ok(mut px) => {
+                    let s0 = px.snap(q, st).unwrap_or(q);
+                    d.points = vec![s0];
+                    d.pixels = Some(px);
+                    app.projection_select = Some(d);
+                }
+                Err(e) => {
+                    app.ui.status = e.to_string();
+                    app.ui.status_error = true;
+                }
+            }
+        } else if let Some(d) = app.projection_select.as_mut() {
+            if d.points.len() >= 3 && to_screen(d.points[0]).distance(p) < 8.0 {
+                close_magnetic(app, mods.alt, st, cam, w, h);
+            } else {
+                // A click fastens a point (⌥-click: a straight segment to it).
+                let seg = if mods.alt { vec![q] } else { std::mem::take(&mut d.live) };
+                d.points.extend(seg);
+                d.anchors.push(d.points.len() - 1);
+                d.live.clear();
+                d.trail = vec![q];
+            }
+        }
+    } else if let (Some(h), Some(d)) = (response.hover_pos().or(response.interact_pointer_pos()), app.projection_select.as_mut()) {
+        let q = to_view(h);
+        if d.trail.last().is_none_or(|l| (l[0] - q[0]).abs() + (l[1] - q[1]).abs() > 1.0)
+            && let (Some(&from), Some(px)) = (d.points.last(), d.pixels.as_mut())
+        {
+            d.trail.push(q);
+            d.live = px.trace(from, q, &d.trail, st);
+            // Fasten by itself every so often (Frequency).
+            let f = f64::from(app.ui.tool_options.magnetic_frequency.clamp(0.0, 100.0));
+            let spacing = (8.0 + (100.0 - f) * 0.9) * f64::from(ppp);
+            let len: f64 = d.live.windows(2).map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1])).sum();
+            if len > spacing {
+                let live = std::mem::take(&mut d.live);
+                d.points.extend(live);
+                d.anchors.push(d.points.len() - 1);
+                d.trail = vec![q];
+            }
+        }
+    }
+    if response.double_clicked() || ctx.input(|i| i.key_pressed(Key::Enter)) {
+        close_magnetic(app, mods.alt, st, cam, w, h);
+    }
+    if ctx.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete))
+        && let Some(d) = app.projection_select.as_mut()
+        && d.anchors.len() > 1
+    {
+        d.anchors.pop();
+        let keep = d.anchors.last().copied().unwrap_or(0) + 1;
+        d.points.truncate(keep);
+        d.live.clear();
+    }
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        app.projection_select = None;
+    }
+    ctx.request_repaint();
+}
+
+/// The marquees, Lasso, Object and Quick Selection: a drag draws the shape, a click makes a
+/// point one.
+fn drag_shape(app: &mut PhotocraftApp, ctx: &egui::Context, response: &egui::Response, s: &Sel) {
+    let (idx, tool, mods, ckey, cam, w, h) = (s.idx, s.tool, s.mods, s.ckey, s.cam, s.w, s.h);
+    let to_view = |p: Pos2| s.to_view(p);
+    let projection_params = |app: &PhotocraftApp| s.projection_params(app);
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos())
+    {
+        let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), to_view(p), ckey);
+        if tool == Tool::QuickSelection {
+            d.pixels = photocraft_engine::projected_select::ViewPixels::new(&app.session, &projection_params(app)).ok();
+        }
+        app.projection_select = Some(d);
+    }
+    if response.dragged_by(egui::PointerButton::Primary)
+        && let Some(p) = response.interact_pointer_pos()
+        && let Some(d) = app.projection_select.as_mut()
+    {
+        let mut q = to_view(p);
+        if matches!(tool, Tool::RectMarquee | Tool::EllipseMarquee) {
+            let a = d.anchor;
+            // ⇧ after the press makes a square / circle; ⌥ draws from the centre.
+            if mods.shift && d.mode != "add" {
+                let s = (q[0] - a[0]).abs().max((q[1] - a[1]).abs());
+                q = [a[0] + s * (q[0] - a[0]).signum(), a[1] + s * (q[1] - a[1]).signum()];
+            }
+            let from = if mods.alt && d.mode != "subtract" { [2.0 * a[0] - q[0], 2.0 * a[1] - q[1]] } else { a };
+            d.points = vec![from, q];
+        } else if d.points.last().is_none_or(|l| (l[0] - q[0]).abs() + (l[1] - q[1]).abs() > 1.0) {
+            d.points.push(q);
+        }
+    }
+    if response.drag_stopped_by(egui::PointerButton::Primary)
+        && let Some(d) = app.projection_select.take()
+    {
+        commit(app, d, cam, w, h);
+    } else if response.clicked()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let q = to_view(p);
+        let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), q, ckey);
+        d.points = vec![q, q];
+        commit(app, d, cam, w, h);
+    }
+    if tool == Tool::QuickSelection {
+        live_quick(app, ctx);
+    }
+}
+
 /// Handle a selection tool in the projection canvas.
 #[allow(clippy::too_many_arguments)]
 pub fn tool(
@@ -212,7 +364,7 @@ pub fn tool(
     }
     let pointer = response.interact_pointer_pos().or(response.hover_pos());
     let press = (response.clicked() || response.drag_started_by(egui::PointerButton::Primary)).then(|| response.interact_pointer_pos()).flatten();
-    let projection_params = |app: &PhotocraftApp| json!({"projection": proj_json(cam, w, h), "sampleAllLayers": app.ui.tool_options.sample_all.get(tool)});
+    let sel = Sel { idx, tool, mods, ckey, cam, w, h, rect, ppp };
     match tool {
         Tool::SingleRowMarquee | Tool::SingleColumnMarquee => {
             if let Some(p) = press {
@@ -230,8 +382,9 @@ pub fn tool(
                     Some(d) => {
                         let first = to_screen(d.points[0]);
                         if d.points.len() >= 3 && first.distance(p) < 6.0 {
-                            let d = app.projection_select.take().unwrap();
-                            commit(app, d, cam, w, h);
+                            if let Some(d) = app.projection_select.take() {
+                                commit(app, d, cam, w, h);
+                            }
                         } else {
                             d.points.push(q);
                         }
@@ -246,72 +399,7 @@ pub fn tool(
                 app.projection_select = None;
             }
         }
-        Tool::MagneticLasso => {
-            let st = magnetic_settings(app);
-            if let Some(p) = press {
-                let q = to_view(p);
-                if app.projection_select.is_none() {
-                    let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), q, ckey);
-                    match photocraft_engine::projected_select::ViewPixels::new(&app.session, &projection_params(app)) {
-                        Ok(mut px) => {
-                            let s0 = px.snap(q, st).unwrap_or(q);
-                            d.points = vec![s0];
-                            d.pixels = Some(px);
-                            app.projection_select = Some(d);
-                        }
-                        Err(e) => {
-                            app.ui.status = e.to_string();
-                            app.ui.status_error = true;
-                        }
-                    }
-                } else if let Some(d) = app.projection_select.as_mut() {
-                    if d.points.len() >= 3 && to_screen(d.points[0]).distance(p) < 8.0 {
-                        close_magnetic(app, mods.alt, st, cam, w, h);
-                    } else {
-                        // A click fastens a point (⌥-click: a straight segment to it).
-                        let seg = if mods.alt { vec![q] } else { std::mem::take(&mut d.live) };
-                        d.points.extend(seg);
-                        d.anchors.push(d.points.len() - 1);
-                        d.live.clear();
-                        d.trail = vec![q];
-                    }
-                }
-            } else if let (Some(h), Some(d)) = (response.hover_pos().or(response.interact_pointer_pos()), app.projection_select.as_mut()) {
-                let q = to_view(h);
-                if d.trail.last().is_none_or(|l| (l[0] - q[0]).abs() + (l[1] - q[1]).abs() > 1.0)
-                    && let (Some(&from), Some(px)) = (d.points.last(), d.pixels.as_mut())
-                {
-                    d.trail.push(q);
-                    d.live = px.trace(from, q, &d.trail, st);
-                    // Fasten by itself every so often (Frequency).
-                    let f = f64::from(app.ui.tool_options.magnetic_frequency.clamp(0.0, 100.0));
-                    let spacing = (8.0 + (100.0 - f) * 0.9) * f64::from(ppp);
-                    let len: f64 = d.live.windows(2).map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1])).sum();
-                    if len > spacing {
-                        let live = std::mem::take(&mut d.live);
-                        d.points.extend(live);
-                        d.anchors.push(d.points.len() - 1);
-                        d.trail = vec![q];
-                    }
-                }
-            }
-            if response.double_clicked() || ctx.input(|i| i.key_pressed(Key::Enter)) {
-                close_magnetic(app, mods.alt, st, cam, w, h);
-            }
-            if ctx.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete))
-                && let Some(d) = app.projection_select.as_mut()
-                && d.anchors.len() > 1
-            {
-                d.anchors.pop();
-                let keep = d.anchors.last().copied().unwrap_or(0) + 1;
-                d.points.truncate(keep);
-                d.live.clear();
-            }
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                app.projection_select = None;
-            }
-            ctx.request_repaint();
-        }
+        Tool::MagneticLasso => magnetic(app, ctx, response, &sel),
         Tool::MagicWand => {
             if response.clicked()
                 && let Some(p) = response.interact_pointer_pos()
@@ -320,50 +408,7 @@ pub fn tool(
                 commit(app, d, cam, w, h);
             }
         }
-        _ => {
-            if response.drag_started_by(egui::PointerButton::Primary)
-                && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos())
-            {
-                let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), to_view(p), ckey);
-                if tool == Tool::QuickSelection {
-                    d.pixels = photocraft_engine::projected_select::ViewPixels::new(&app.session, &projection_params(app)).ok();
-                }
-                app.projection_select = Some(d);
-            }
-            if response.dragged_by(egui::PointerButton::Primary)
-                && let Some(p) = response.interact_pointer_pos()
-                && let Some(d) = app.projection_select.as_mut()
-            {
-                let mut q = to_view(p);
-                if matches!(tool, Tool::RectMarquee | Tool::EllipseMarquee) {
-                    let a = d.anchor;
-                    // ⇧ after the press makes a square / circle; ⌥ draws from the centre.
-                    if mods.shift && d.mode != "add" {
-                        let s = (q[0] - a[0]).abs().max((q[1] - a[1]).abs());
-                        q = [a[0] + s * (q[0] - a[0]).signum(), a[1] + s * (q[1] - a[1]).signum()];
-                    }
-                    let from = if mods.alt && d.mode != "subtract" { [2.0 * a[0] - q[0], 2.0 * a[1] - q[1]] } else { a };
-                    d.points = vec![from, q];
-                } else if d.points.last().is_none_or(|l| (l[0] - q[0]).abs() + (l[1] - q[1]).abs() > 1.0) {
-                    d.points.push(q);
-                }
-            }
-            if response.drag_stopped_by(egui::PointerButton::Primary)
-                && let Some(d) = app.projection_select.take()
-            {
-                commit(app, d, cam, w, h);
-            } else if response.clicked()
-                && let Some(p) = response.interact_pointer_pos()
-            {
-                let q = to_view(p);
-                let mut d = SelDrag::new(idx, tool, mode_for(app, tool, mods), q, ckey);
-                d.points = vec![q, q];
-                commit(app, d, cam, w, h);
-            }
-            if tool == Tool::QuickSelection {
-                live_quick(app, ctx);
-            }
-        }
+        _ => drag_shape(app, ctx, response, &sel),
     }
     // Feedback: the shape so far.
     if let Some(d) = app.projection_select.as_ref() {
@@ -375,7 +420,7 @@ pub fn tool(
             painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.0, Color32::BLACK)));
             painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0, Color32::WHITE), 4.0, 4.0));
         };
-        let (a, b) = (to_screen(d.points[0]), to_screen(*d.points.last().unwrap()));
+        let (a, b) = (to_screen(d.points[0]), to_screen(d.points.last().copied().unwrap_or(d.points[0])));
         match tool {
             Tool::RectMarquee | Tool::ObjectSelection => {
                 let r = Rect::from_two_pos(a, b);
@@ -505,7 +550,7 @@ pub fn ants(app: &mut PhotocraftApp, ctx: &egui::Context, painter: &egui::Painte
         let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let mut px = vec![Color32::TRANSPARENT; bw * bh];
         for &(x, y) in &a.edges {
-            let on = ((x + y + phase) / 4) % 2 == 0;
+            let on = ((x + y + phase) / 4).is_multiple_of(2);
             px[(y - y0) as usize * bw + (x - x0) as usize] = if on { Color32::WHITE } else { Color32::BLACK };
         }
         let img = egui::ColorImage { size: [bw, bh], pixels: px, source_size: vec2(bw as f32, bh as f32) };

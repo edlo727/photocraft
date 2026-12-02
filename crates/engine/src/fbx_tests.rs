@@ -4,7 +4,6 @@ use super::*;
 
 /// A property as the writer puts it.
 enum W {
-    I(i32),
     L(i64),
     D(f64),
     S(&'static str),
@@ -40,10 +39,6 @@ fn put_node(out: &mut Vec<u8>, n: &N) {
     let props = out.len();
     for p in &n.1 {
         match p {
-            W::I(v) => {
-                out.push(b'I');
-                out.extend(v.to_le_bytes());
-            }
             W::L(v) => {
                 out.push(b'L');
                 out.extend(v.to_le_bytes());
