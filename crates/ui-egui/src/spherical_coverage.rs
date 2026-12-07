@@ -1918,6 +1918,9 @@ mod tests {
     #[test]
     fn looking_through_only_a_drag_stops_it_and_a_zoom_is_kept() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        // 0.24's session has no active document until one is opened (VFX's always had index 0), and Lock Camera View
+        // holds only the active document's view.
+        app.run("file.new", serde_json::json!({"width": 200, "height": 100})).unwrap();
         let c = &mut app.spherical_coverage;
         c.load("cam.chan".into(), b"1 0 0 0 0 10 0 40\n2 0 0 0 0 20 0 40\n");
         c.refresh_shot();

@@ -734,6 +734,19 @@ mod tests {
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "white"})).unwrap();
     }
 
+    /// Fills `r` of the active layer with `rgb` (opaque). On 0.24 `edit.fill` lives in engine-paint, which this
+    /// crate's tests don't install, so the pixels are written directly.
+    fn fill(s: &mut Session, r: photocraft_geom::Rect, rgb: [f32; 3]) {
+        s.edit("test fill", |doc, active| {
+            let id = active.expect("an active layer");
+            let surf = crate::pixels_mut(doc.layer_mut(id).expect("the active layer"))?;
+            let px: Vec<f32> = [rgb[0], rgb[1], rgb[2], 1.0].into_iter().take(surf.channels()).collect();
+            surf.fill_rect(r, &px);
+            Ok(())
+        })
+        .unwrap();
+    }
+
     fn mask_at(s: &Session, id: u64, x: i32, y: i32) -> f32 {
         let d = s.active().unwrap();
         let l = d.doc.layer(photocraft_doc::LayerId(id)).unwrap();
@@ -860,18 +873,14 @@ mod tests {
         // pixels, then growing the canvas back around it.
         let mut s = Session::new();
         latlong(&mut s);
-        s.execute("select.rect", json!({"x": 10, "y": 20, "width": 30, "height": 40})).unwrap();
-        s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
-        s.execute("select.deselect", json!({})).unwrap();
+        fill(&mut s, photocraft_geom::Rect::new(10, 20, 40, 60), [1.0, 0.0, 0.0]);
         let b = s.execute(BOUNDS, json!({"chan": "1 0 0 0 0 0 0 40", "aspect": 1.5, "margin": 0})).unwrap();
         let g = |k: &str| b[k].as_i64().unwrap();
         let (x, y, w, h) = (g("x"), g("y"), g("width"), g("height"));
         s.execute("image.crop", json!({"x": x, "y": y, "width": w, "height": h, "deleteCroppedPixels": false})).unwrap();
         assert_eq!((s.active().unwrap().doc.size.width as i64, s.active().unwrap().doc.size.height as i64), (w, h));
         // Paint while cropped.
-        s.execute("select.rect", json!({"x": 0, "y": 0, "width": 4, "height": 4})).unwrap();
-        s.execute("edit.fill", json!({"color": "#00ff00"})).unwrap();
-        s.execute("select.deselect", json!({})).unwrap();
+        fill(&mut s, photocraft_geom::Rect::new(0, 0, 4, 4), [0.0, 1.0, 0.0]);
         s.execute("image.crop", json!({"x": -x, "y": -y, "width": 720, "height": 360, "deleteCroppedPixels": false})).unwrap();
         let d = s.active().unwrap();
         assert_eq!((d.doc.size.width, d.doc.size.height), (720, 360));

@@ -168,7 +168,8 @@ fn window_panel_ids_drive_the_workspace() {
     }
     let mut group = probe::group_of(&app, "info");
     group.sort();
-    assert_eq!(group, ["histogram", "info", "navigator"]);
+    // The Projection Edition's Spherical panel belongs to the Navigator group (as in VFX v0.7.0), so it meets there too.
+    assert_eq!(group, ["histogram", "info", "navigator", "spherical"]);
 
     // A refused request changes nothing, and Lock Workspace refuses moves but still opens panels.
     let mut app = self::app();
