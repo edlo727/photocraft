@@ -269,6 +269,9 @@ fn label_override(key: &str) -> Option<&'static str> {
     Some(match key {
         "appearanceMode" => "Appearance Mode",
         "exrAcesCg" => "Open color-less EXR as ACEScg",
+        // PhotoCraft VFX 0.7.
+        "openImagesAsAcesCg" => "Convert opened images to ACEScg (32-bit linear)",
+        "ocioConfig" => "OCIO Config (ACES)",
         "darkTheme" => "Dark Theme",
         "lightTheme" => "Light Theme",
         "automaticallyCheckUpdates" => "Automatically Check for Updates",
