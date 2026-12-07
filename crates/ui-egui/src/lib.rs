@@ -145,6 +145,7 @@ pub use dialogs::color_table_ui;
 pub use dialogs::count_group_name_ui;
 pub use dialogs::input_space_ui;
 pub use dialogs::depth_ui;
+pub use dialogs::exr_export_ui;
 pub use dialogs::credits;
 pub use dialogs::dds_options_ui;
 pub use dialogs::delete_group_alert;

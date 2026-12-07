@@ -21,6 +21,8 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
     (&["File"], "---", None, "---"),
     (&["File", "Export"], "Quick Export as PNG", None, "file.export.quickExportAsPng"),
     (&["File", "Export"], "Export As…", Some("Cmd+Alt+Shift+W"), "file.export.exportAs"),
+    // PhotoCraft VFX: every layer as an EXR layer, with a matching Nuke script.
+    (&["File", "Export"], "Export Multi-channel EXR (ACES)…", None, "file.export.exrAces"),
     (&["File", "Export"], "---", None, "---"),
     (&["File", "Export"], "Export Preferences…", None, "file.export.exportPreferences"),
     (&["File", "Export"], "---", None, "---"),

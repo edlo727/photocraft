@@ -719,6 +719,7 @@ fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
             // The import's result is in the Brushes panel.
             let _ = crate::panels::panel_docking::show_panel(app, "brushes", Some(true));
         }
+        JobOutcome::Done(ref v) if e.command == crate::exr_export_ui::EXR_EXPORT_JOB => crate::exr_export_ui::exported(app, v),
         JobOutcome::Done(ref result) if matches!(e.command.as_str(), "file.print" | "file.printOneCopy") => {
             app.sync_views();
             crate::file_ui::print_status(app, result);
