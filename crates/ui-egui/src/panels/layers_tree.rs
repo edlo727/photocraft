@@ -391,7 +391,7 @@ impl LayerTree for PhotoLayers {
         };
         // Each adjustment shows its own glyph, the one its Adjustments panel button has (#9038).
         if let LayerContent::Adjustment(adj) = &l.content {
-            info.icon = adjustment_kind(adj).map(AdjustmentKind::icon);
+            info.icon = adjustment_kind(adj).map(AdjustmentKind::icon).or_else(|| vfx_adjustment_icon(adj));
         }
         if let Some(m) = &l.mask {
             info.masks.push(MaskInfo::new(LayerPart::LayerMask, m.enabled, m.linked));
@@ -928,6 +928,16 @@ pub(super) fn adjustment_kind(adj: &Adjustment) -> Option<AdjustmentKind> {
         // PhotoCraft VFX's Grade and OCIO Colorspace have no Adjustments panel kind: the generic glyph.
         Adjustment::Grade { .. } | Adjustment::OcioColorSpace { .. } | Adjustment::Unsupported { .. } => return None,
     })
+}
+
+/// PhotoCraft VFX's Grade and OCIO Colorspace layers, which have no Adjustments panel kind: a glyph of their own each,
+/// so their rows don't fall back to the generic one.
+fn vfx_adjustment_icon(adj: &Adjustment) -> Option<craft::behavior::IconId> {
+    match adj {
+        Adjustment::Grade { .. } => Some(craft::behavior::IconId::new("contrast")),
+        Adjustment::OcioColorSpace { .. } => Some(craft::behavior::IconId::new("palette")),
+        _ => None,
+    }
 }
 
 /// The thumbnails of the active document's rows.
