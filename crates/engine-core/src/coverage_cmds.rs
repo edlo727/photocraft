@@ -603,7 +603,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Camera Coverage",
             menu: &[],
             shortcut: None,
-            params: r##"{"chan":text of a Nuke .chan camera (frame tx ty tz rx ry rz [vfov] per line) | "frames":[[frame,tx,ty,tz,rx,ry,rz,vfov?],…] | "camera":[{"frame","translate":[x,y,z],"axes":[[right],[up],[forward]],"hfov"?,"vfov"?},…] (an Alembic camera, engine::alembic),"range":[first,last]?,"vfov":deg? (when the file has none),"focal":mm?,"filmBack":[h,v] mm?,"aspect":plate width/height=16/9 (or from filmBack),"rotationOrder":"ZXY","overscan":0..4=0 (fraction added per side),"margin":0..90°=5 (soft edge),"mode":"coverage"|"frames"="coverage","yawOffset":deg=0,"flip":bool=false,"upAxis":"y"|"z"="y" (z: a Z-up scene, Blender, 3ds Max, Unreal),"layer":id? (the active layer),"shots":[{camera and lens keys of one shot},…]? (several shots of one environment, up to 16: each over the shared keys here),"combine":"union"|"overlap"="union" (with shots: seen by any shot, or the share of the shots that see it)} — Window › Spherical › Camera Coverage Map: the layer's mask becomes the part of the latlong the shot camera sees, soft-edged (replacing a mask it had; the Background becomes Layer 0)"##,
+            params: r##"{"chan":text? (the text of a Nuke .chan camera: frame tx ty tz rx ry rz [vfov] per line),"frames":json? ([[frame,tx,ty,tz,rx,ry,rz,vfov?],…]),"camera":json? ([{"frame","translate":[x,y,z],"axes":[[right],[up],[forward]],"hfov"?,"vfov"?},…]: an Alembic camera, engine::alembic),"range":json? ([first,last]),"vfov":number? (degrees, when the file has none),"focal":number? (mm),"filmBack":json? ([h,v] mm),"aspect":number? (plate width/height=16/9, or from filmBack),"rotationOrder":text="ZXY","overscan":number=0 (0..4, the fraction added per side),"margin":number=5 (0..90°, the soft edge),"mode":text="coverage" (coverage|frames),"yawOffset":number=0 (degrees),"flip":bool=false,"upAxis":text="y" (y|z: z is a Z-up scene, Blender, 3ds Max, Unreal),"layer":id? (the active layer),"shots":json? ([{camera and lens keys of one shot},…]: several shots of one environment, up to 16, each over the shared keys here),"combine":text="union" (union|overlap: with shots, seen by any shot, or the share of the shots that see it)} — Window › Spherical › Camera Coverage Map: the layer's mask becomes the part of the latlong the shot camera sees, soft-edged (replacing a mask it had; the Background becomes Layer 0)"##,
             enabled,
             run,
             journal: true,
@@ -746,7 +746,7 @@ mod tests {
         latlong(&mut s);
         let before = s.active().unwrap().doc.layers.len();
         // Looking straight ahead: 40° tall, 1.5 wide (60° across), a 10° soft edge.
-        let r = s.execute(ID, json!({"chan": "1001 0 0 0 0 0 0 40\n", "name": "cam", "aspect": 1.5, "margin": 10})).unwrap();
+        let r = s.execute(ID, json!({"chan": "1001 0 0 0 0 0 0 40\n", "aspect": 1.5, "margin": 10})).unwrap();
         let id = r["layer"].as_u64().unwrap();
         // The image's own layer takes the mask: the Background becomes Layer 0, nothing is added.
         assert_eq!(s.active().unwrap().doc.layers.len(), before);
