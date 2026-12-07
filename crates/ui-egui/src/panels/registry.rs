@@ -160,6 +160,9 @@ pub(crate) static PANELS: &[PanelEntry] = &[
         run: info_run,
         ..panel("info", || tl!("Info").to_string(), "info", LEAST, |app, ui| scrolled(app, ui, super::info::info_panel))
     },
+    // PhotoCraft VFX / Projection Edition: Window › Spherical, the one place for the spherical controls
+    // (spherical_panel.rs), a tab beside the Navigator as in PhotoCraft VFX.
+    panel("spherical", || "Spherical".to_string(), "globe", LEAST, |app, ui| scrolled(app, ui, crate::spherical_panel::panel)),
     PanelEntry {
         heights: Some(HISTORY_HEIGHTS),
         rows: super::history_menu_ui::panel_rows,
@@ -354,7 +357,7 @@ pub(crate) const LEGACY_GROUPS: &[(&str, &[&str])] = &[
     ("color", &["color", "swatches", "gradients", "patterns"]),
     ("properties", &["properties", "adjustments"]),
     ("character", &["character", "paragraph"]),
-    ("navigator", &["navigator", "histogram", "info"]),
+    ("navigator", &["navigator", "histogram", "info", "spherical"]),
     ("history", &["history", "actions", "layerComps"]),
     ("layers", &["layers", "channels", "paths"]),
     ("brushes", &["brushes"]),

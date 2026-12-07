@@ -15,7 +15,7 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::brush_cmds::projected::to_view;
-use crate::equirect::{Camera, ViewProjection, view_rect_to_equirect};
+use crate::equirect::{ViewProjection, view_rect_to_equirect};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "select.projected";
@@ -31,7 +31,7 @@ fn projection(p: &Value) -> Result<ViewProjection> {
     if !(w >= 1.0 && h >= 1.0 && w <= 16384.0 && h <= 16384.0) {
         return Err(bad("`projection.width` and `height` must be 1..=16384"));
     }
-    Ok(ViewProjection::new(Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) }, w, h))
+    Ok(ViewProjection::from_json(q, w, h))
 }
 
 fn f(p: &Value, k: &str, d: f64) -> f64 {
@@ -325,14 +325,26 @@ impl ViewPixels {
 
 /// The active selection resampled into a view (`None` without one): one coverage byte per view
 /// pixel, row-major. The UI draws the marching ants from its edges.
-pub fn projected_selection_mask(doc: &photocraft_doc::Document, cam: Camera, w: u32, h: u32) -> Option<Vec<u8>> {
+pub fn projected_selection_mask(doc: &photocraft_doc::Document, proj: &ViewProjection) -> Option<Vec<u8>> {
     let m = doc.selection.as_ref()?;
-    let proj = ViewProjection::new(cam, f64::from(w), f64::from(h));
+    let (w, h) = (proj.w as u32, proj.h as u32);
     let view = Rect::new(0, 0, w as i32, h as i32);
-    let v = to_view(m, &proj, view, doc.size.width as i32, doc.size.height as i32);
+    let v = to_view(m, proj, view, doc.size.width as i32, doc.size.height as i32);
     let mut out = Vec::new();
     v.read_region_into(view, &mut out);
-    Some(out.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect())
+    let mut mask: Vec<u8> = out.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect();
+    // A rotated latlong zoomed out shows the panorama once, smaller than the view: outside it
+    // the view pixels still map onto the sphere (wrapping), but nothing is drawn there, so
+    // neither is the selection (it repeated beside the panorama).
+    if let Some([ox, oy, pw, ph]) = proj.latlong_rect() {
+        for (i, m) in mask.iter_mut().enumerate() {
+            let (x, y) = ((i % w.max(1) as usize) as f64 + 0.5, (i / w.max(1) as usize) as f64 + 0.5);
+            if x < ox || x >= ox + pw || y < oy || y >= oy + ph {
+                *m = 0;
+            }
+        }
+    }
+    Some(mask)
 }
 
 #[cfg(test)]
@@ -354,6 +366,21 @@ mod tests {
             m.read_pixel(x, y, &mut v);
             v[0]
         })
+    }
+
+    #[test]
+    fn a_zoomed_out_latlong_shows_the_selection_on_the_panorama_only() {
+        let mut s = doc();
+        s.execute("select.all", json!({})).unwrap();
+        // The 360 × 180 panorama drawn at half size, 180 × 90, in the middle of a 400 × 200 view.
+        let proj = ViewProjection::latlong(0.0, 0.0, 0.0, 400.0, 200.0, 360.0, 180.0, 0.5, 90.0);
+        let m = projected_selection_mask(&s.active().unwrap().doc, &proj).unwrap();
+        let at = |x: usize, y: usize| m[y * 400 + x];
+        assert_eq!(at(200, 100), 255, "on the panorama");
+        assert_eq!((at(5, 100), at(395, 100), at(200, 5), at(200, 195)), (0, 0, 0, 0), "beside, above and below it");
+        // A perspective view is all sphere.
+        let p = ViewProjection::from_json(&view(0.0), 200.0, 200.0);
+        assert!(projected_selection_mask(&s.active().unwrap().doc, &p).unwrap().iter().all(|v| *v == 255));
     }
 
     #[test]

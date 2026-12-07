@@ -617,7 +617,7 @@ pub(crate) fn projection_params(app: &PhotocraftApp, tool: Tool, start: [f64; 2]
         }
         match tool {
             Tool::EllipseShape => ShapeGeometry::Ellipse { rect },
-            Tool::Triangle => ShapeGeometry::Triangle { rect },
+            Tool::Triangle => ShapeGeometry::Triangle { rect, corner_radius: f64::from(o.corner_radius) },
             Tool::Polygon => ShapeGeometry::Polygon { rect, sides: o.polygon_sides, star_ratio: 1.0 },
             Tool::Star => ShapeGeometry::Polygon { rect, sides: 5, star_ratio: 0.5 },
             _ => ShapeGeometry::Rect { rect, radii: [f64::from(o.corner_radius); 4] },

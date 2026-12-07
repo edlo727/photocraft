@@ -84,6 +84,13 @@ fn click(h: &mut Harness<'_, Box<PhotocraftApp>>, at: egui::Pos2, button: Pointe
     h.run_steps(1);
     h.event(Event::PointerButton { pos: at, button, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(3);
+    land(h);
+}
+
+/// Land a Brush or Eraser stroke still being written on its worker thread.
+fn land(h: &mut Harness<'_, Box<PhotocraftApp>>) {
+    crate::live_projection::finish_commit(h.state_mut(), true);
+    h.run_steps(1);
 }
 
 #[test]
@@ -129,7 +136,7 @@ fn a_drag_shows_a_live_preview_and_commits_on_release() {
     h.event(Event::PointerButton { pos: c + vec2(80.0, 0.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(3);
     assert!(h.state().projection_live.is_none());
-    assert!(h.state().ui.status_error == false, "{}", h.state().ui.status);
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
 }
 
 fn drag(h: &mut Harness<'_, Box<PhotocraftApp>>, from: egui::Pos2, to: egui::Pos2, modifiers: Modifiers) {
@@ -143,6 +150,7 @@ fn drag(h: &mut Harness<'_, Box<PhotocraftApp>>, from: egui::Pos2, to: egui::Pos
     }
     h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers });
     h.run_steps(3);
+    land(h);
 }
 
 fn selected(h: &Harness<'_, Box<PhotocraftApp>>) -> bool {
@@ -996,6 +1004,21 @@ fn navigator_frustum_outlines_the_view_and_splits_at_the_seam() {
 }
 
 #[test]
+fn spherical_map_outlines_a_pending_camera_without_turning_the_view() {
+    // The Spherical panel's map shows where the view will look on release.
+    let h = ed_harness(Tool::Hand);
+    let nav = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(400.0, 200.0));
+    let mut cam = h.state().ui.views[0].projection.unwrap();
+    let now = crate::live_projection_misc::frustum(h.state(), 0, nav);
+    assert_eq!(crate::live_projection_misc::frustum_of(h.state(), 0, nav, &cam), now);
+    cam.yaw = 90.0;
+    let pending = crate::live_projection_misc::frustum_of(h.state(), 0, nav, &cam);
+    let mid = |l: &[Vec<egui::Pos2>]| l[0].iter().map(|p| p.x).sum::<f32>() / l[0].len() as f32;
+    assert!(mid(&pending) > mid(&now) + 60.0, "{} vs {}", mid(&pending), mid(&now));
+    assert_eq!(crate::live_projection_misc::frustum(h.state(), 0, nav), now, "the view itself is unchanged");
+}
+
+#[test]
 fn float_display_for_large_documents_toggles_and_is_checked() {
     let mut h = ed_harness(Tool::Hand);
     let ctx = h.ctx.clone();
@@ -1005,4 +1028,47 @@ fn float_display_for_large_documents_toggles_and_is_checked() {
     assert_eq!(crate::menus::invoke(h.state_mut(), &ctx, "view.floatDisplayLargeDocuments", json!({})).unwrap(), json!(false));
     h.run_steps(2);
     assert!(!h.state().ui.tool_options.float_display_large);
+}
+
+#[test]
+fn a_released_brush_stroke_is_written_in_the_background_and_lands_once() {
+    let mut h = ed_harness(Tool::Brush);
+    let c = h.state().last_canvas_rect.center();
+    let before = h.state().session.journal.len();
+    h.event(Event::PointerMoved(c));
+    h.run_steps(2);
+    h.event(Event::PointerButton { pos: c, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+    for i in 1..=6 {
+        h.event(Event::PointerMoved(c + vec2(i as f32 * 10.0, 0.0)));
+        h.run_steps(1);
+    }
+    h.event(Event::PointerButton { pos: c + vec2(60.0, 0.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+    // Written on a worker thread: it lands on a later frame (or here, waiting for it).
+    for _ in 0..200 {
+        if h.state().projection_commit.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    land(&mut h);
+    assert!(h.state().projection_commit.is_none());
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
+    let strokes: Vec<_> = h.state().session.journal[before..].iter().filter(|(id, _)| id == "paint.projectedStroke").collect();
+    assert_eq!(strokes.len(), 1, "one stroke, landed once");
+    assert!(non_finite(&h) <= 8);
+}
+
+#[test]
+fn the_pen_pressure_is_read_in_the_projection_view() {
+    // The projection canvas returns before the flat canvas reads the pen: without its own read a
+    // stroke used whatever the pen last reported there (a lifted pen's 0 painted nothing).
+    let mut h = ed_harness(Tool::Brush);
+    let c = h.state().last_canvas_rect.center();
+    h.event(Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::Start, pos: c, force: Some(0.42) });
+    h.run_steps(1);
+    let p = h.state().stylus.pressure();
+    assert!((p - 0.42).abs() < 0.01, "{p}");
 }

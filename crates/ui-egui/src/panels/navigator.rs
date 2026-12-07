@@ -31,11 +31,7 @@ pub(super) fn navigator(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     };
     // The panel edits the bound view in place and reports an edit of this pass; a pass with no input
     // writes nothing back.
-    // Projection Edition: in live projection a move of the preview's view looks there (its centre's longitude and
-    // latitude) instead of moving the flat view.
-    if !out.view.is_empty() && crate::live_projection_misc::navigator_look(app, idx, [view.center.x, view.center.y]) {
-        ctx.request_repaint();
-    } else if !out.view.is_empty() {
+    if !out.view.is_empty() {
         let ppp = app.canvas_ppp();
         let target = app.ui.views.get_mut(idx);
         if let Some(target) = target {
@@ -54,12 +50,6 @@ pub(super) fn navigator(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 /// The document's picture in the preview box `rect`: the GPU canvas's own texture at this size while the
 /// canvas is on the GPU (#4518), the checkerboard while that texture is not ready, else the CPU thumbnail.
 fn picture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, painter: &ContentPainterCx<'_>, rect: Rect) {
-    document_picture(app, ctx, idx, painter, rect);
-    // Projection Edition: the live projection view's frustum on the latlong.
-    crate::live_projection_misc::navigator_frustum(app, &painter.painter, idx, rect);
-}
-
-fn document_picture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, painter: &ContentPainterCx<'_>, rect: Rect) {
     if let Some(params) = crate::canvas::navigator_gpu_view(app, idx, rect, ctx) {
         crate::gpu_canvas::GpuCanvas::paint(&painter.painter, rect, params);
         return;

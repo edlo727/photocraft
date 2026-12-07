@@ -20,6 +20,10 @@ use crate::PhotocraftApp;
 use crate::state::{Tool, View};
 use photocraft_engine::equirect::{Camera, MAX_FOV, MAX_PITCH, MIN_FOV, Rot, ViewProjection, rot, rotation_between, wrap_deg};
 
+#[path = "live_projection_commit.rs"]
+mod commit;
+pub(crate) use commit::{Pending as PendingCommit, finish as finish_commit, tool_state_only as commit_tool_state_only};
+
 /// Command id of the View menu toggle.
 pub const COMMAND: &str = "view.equirectLiveProjection";
 
@@ -40,22 +44,132 @@ pub struct ProjectionView {
     /// stroke after the source was set (row-major 3×3).
     #[serde(default)]
     pub clone_rotation: Option<[f64; 9]>,
+    /// Window › Spherical: show the panorama flat again (a rotated latlong) instead of through
+    /// the perspective camera. Yaw and pitch turn it; `roll` too.
+    #[serde(default)]
+    pub latlong: bool,
+    /// Rotated latlong: turn about the view direction (degrees).
+    #[serde(default)]
+    pub roll: f32,
+    /// Rotated latlong: view device pixels per document pixel (0 fits the whole panorama).
+    #[serde(default)]
+    pub scale: f32,
+    /// Rotated latlong: the document row at the view's middle (negative: the equator).
+    #[serde(default = "neg_one")]
+    pub center_v: f32,
+    /// Perspective: shown mirrored left to right (Camera Coverage Map › Look Through Camera
+    /// with Flip, matching Nuke's Sphere seen from inside).
+    #[serde(default)]
+    pub mirror: bool,
+    /// Perspective: turned about the view direction, degrees (Look Through Camera: the shot
+    /// camera's roll).
+    #[serde(default)]
+    pub tilt: f32,
+}
+
+fn neg_one() -> f32 {
+    -1.0
 }
 
 impl Default for ProjectionView {
     fn default() -> Self {
-        ProjectionView { yaw: 0.0, pitch: 0.0, fov: 90.0, zoom: 0.0, clone_source: None, clone_rotation: None }
+        ProjectionView {
+            yaw: 0.0,
+            pitch: 0.0,
+            fov: 90.0,
+            zoom: 0.0,
+            clone_source: None,
+            clone_rotation: None,
+            latlong: false,
+            roll: 0.0,
+            scale: 0.0,
+            center_v: -1.0,
+            mirror: false,
+            tilt: 0.0,
+        }
     }
 }
 
+/// How far out a rotated latlong zooms: this share of the size that fits the view.
+const LATLONG_MIN_FIT: f64 = 0.05;
+
 impl ProjectionView {
+    /// How this view maps a `w` × `h` device-pixel view onto a `doc` (width, height) latlong.
+    pub fn projection(&self, w: f64, h: f64, doc: [f64; 2]) -> ViewProjection {
+        if self.latlong {
+            let cv = if self.center_v >= 0.0 { f64::from(self.center_v) } else { doc[1] / 2.0 };
+            return ViewProjection::latlong(f64::from(self.yaw), f64::from(self.pitch), f64::from(self.roll), w, h, doc[0], doc[1], f64::from(self.scale), cv);
+        }
+        ViewProjection::new(self.camera(), w, h).rolled(f64::from(self.tilt)).mirrored(self.mirror)
+    }
+
+    /// Rotated latlong: a pointer drag of `d` device pixels over a `doc` latlong drawn at
+    /// `scale` device pixels per document pixel turns it about the vertical (the yaw; the
+    /// panorama wraps, so there is no edge). Only across: the drag never moves it up or down, nor
+    /// tilts or rolls it (the Spherical panel's map, sliders and the arrow keys do).
+    pub fn pan_latlong(&mut self, d: egui::Vec2, scale: f64, doc: [f64; 2]) {
+        if scale.is_nan() || scale <= 0.0 {
+            return;
+        }
+        let deg_per_px = 360.0 / (doc[0] * scale);
+        self.yaw = wrap_deg(f64::from(self.yaw) - f64::from(d.x) * deg_per_px) as f32;
+    }
+
+    /// Rotated latlong: keep the panorama in a view `view_h` device pixels tall. While all of
+    /// its height shows (at the scale, or `fit` when it fits) it stays centred; zoomed in past
+    /// that, the Spherical panel's map moves it up and down, only as far as its edges.
+    pub fn settle_latlong(&mut self, view_h: f64, doc: [f64; 2], fit: f64) {
+        let s = if self.scale > 0.0 { f64::from(self.scale) } else { fit };
+        if !(s > 0.0 && s.is_finite() && view_h > 0.0) {
+            return;
+        }
+        let half = view_h / 2.0 / s;
+        if doc[1] <= 2.0 * half {
+            self.center_v = -1.0;
+        } else if self.center_v >= 0.0 {
+            self.center_v = (f64::from(self.center_v).clamp(half, doc[1] - half)) as f32;
+        }
+    }
+
+    /// Back to how the view opened: level, looking ahead, the whole latlong fitted (or the
+    /// default field of view).
+    pub fn reset(&mut self) {
+        let d = ProjectionView::default();
+        (self.yaw, self.pitch, self.roll, self.fov, self.scale, self.center_v) = (d.yaw, d.pitch, d.roll, d.fov, d.scale, d.center_v);
+    }
+
+    /// Rotated latlong: zoom by `f` (> 1 zooms in) from the current scale (`fit` when it fits),
+    /// out to a twentieth of the fitted size, as far as the flat canvas goes out in practice.
+    pub fn zoom_latlong(&mut self, f: f64, fit: f64) {
+        let cur = if self.scale > 0.0 { f64::from(self.scale) } else { fit };
+        if f.is_finite() && f > 0.0 && cur.is_finite() {
+            self.scale = (cur * f).clamp((fit.min(1.0) * LATLONG_MIN_FIT).max(1e-4), 32.0) as f32;
+        }
+    }
+
     pub fn camera(&self) -> Camera {
         Camera { yaw: f64::from(self.yaw), pitch: f64::from(self.pitch), fov: f64::from(self.fov) }.normalized()
     }
 
     pub(crate) fn clamp(&mut self) {
+        let pitch = self.pitch;
         let c = self.camera();
         (self.yaw, self.pitch, self.fov) = (c.yaw as f32, c.pitch as f32, c.fov as f32);
+        if self.latlong {
+            self.clamp_latlong();
+            // A rotated latlong may look straight up or down.
+            self.pitch = if pitch.is_finite() { pitch.clamp(-90.0, 90.0) } else { 0.0 };
+        }
+    }
+
+    /// Yaw and roll wrapped, pitch within ±90°, zoom and centre row sane (rotated latlong).
+    pub(crate) fn clamp_latlong(&mut self) {
+        let f = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        self.yaw = wrap_deg(f64::from(f(self.yaw, 0.0))) as f32;
+        self.roll = wrap_deg(f64::from(f(self.roll, 0.0))) as f32;
+        self.pitch = f(self.pitch, 0.0).clamp(-90.0, 90.0);
+        self.scale = f(self.scale, 0.0).clamp(0.0, 32.0);
+        self.center_v = f(self.center_v, -1.0);
     }
 
     /// Look by a pointer drag of `d` points in a view `h` points tall: the image follows the
@@ -81,9 +195,125 @@ pub(crate) fn brush_scale(app: &PhotocraftApp, cam: &ProjectionView, vp: &ViewPr
         return 1.0;
     }
     let iw = app.session.documents().get(idx).map_or(1.0, |d| f64::from(d.doc.size.width.max(1)));
+    if let Some([_, _, pw, _]) = vp.latlong_rect() {
+        // Rotated latlong: the drawn scale (exact at the shown equator).
+        let s = pw / iw;
+        return if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 };
+    }
     let half = (cam.camera().fov.to_radians() / 2.0).tan();
     let s = std::f64::consts::TAU / iw * (vp.h / 2.0) / half;
     if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 }
+}
+
+/// Photoshop's on-canvas brush resize in the projection view (`brush_resize`): Alt+right-drag, or
+/// Ctrl+Alt+drag. Sideways sets the size, up and down the hardness (or the opacity, with "Vary
+/// Round Brush Hardness on HUD" off); the circle stays where the drag began. `z` is screen points
+/// per brush-Size unit. True while a resize is in progress (the tool then doesn't paint).
+fn brush_resize(
+    app: &mut PhotocraftApp,
+    ctx: &egui::Context,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    tool: Tool,
+    z: f32,
+    physical_right: bool,
+) -> bool {
+    type Rz = (f32, f32, egui::Pos2, bool, u64);
+    let id = egui::Id::unique("projection_brush_resize");
+    let (mods, sec_down, prim_down) = ctx.input(|i| (i.modifiers, i.pointer.button_down(PointerButton::Secondary), i.pointer.primary_down()));
+    // (0.7 also counts a sticky Alt from the on-screen keys; 0.24 has no sticky modifiers.)
+    // The pen's side button counts as the right button (`physical_right`); its press is the
+    // frame it goes down, or the drag it starts with the tip down.
+    let was_id = egui::Id::unique("projection_brush_resize_side_was");
+    let was = ctx.data(|d| d.get_temp::<bool>(was_id)).unwrap_or(false);
+    ctx.data_mut(|d| d.insert_temp(was_id, physical_right));
+    let side_pressed = physical_right && (!was || response.drag_started());
+    let sec_down = sec_down || physical_right;
+    let mut rz: Option<Rz> = ctx.data(|d| d.get_temp(id));
+    if let Some(r) = rz
+        && !(if r.3 { sec_down } else { prim_down })
+    {
+        rz = None;
+        ctx.data_mut(|d| d.remove::<Rz>(id));
+    }
+    if rz.is_none() && resize_gesture::applies(tool) && response.hovered() {
+        let (sec, prim) = ctx.input(|i| (i.pointer.button_pressed(PointerButton::Secondary), i.pointer.button_pressed(PointerButton::Primary)));
+        let sec = (sec || side_pressed) && resize_gesture::is_right_gesture(mods);
+        let prim = prim && !physical_right && resize_gesture::is_gesture(mods);
+        if (sec || prim)
+            && let Some(p) = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+        {
+            let vary = app.session.prefs().tools.vary_round_brush_hardness_on_hud;
+            let b = &app.session.tools.brush;
+            static KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let r = (b.size, if vary { b.hardness } else { b.opacity }, p, sec, KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            ctx.data_mut(|d| d.insert_temp(id, r));
+            rz = Some(r);
+        }
+    }
+    let Some((s0, v0, anchor, _, key)) = rz else { return false };
+    let z = if z.is_finite() && z > 0.0 { z } else { 1.0 };
+    let vary = app.session.prefs().tools.vary_round_brush_hardness_on_hud;
+    if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
+        let d = p - anchor;
+        let dy = if vary { d.y } else { d.y * resize_gesture::HARDNESS_TRAVEL / resize_gesture::OPACITY_TRAVEL };
+        let (size, v) = resize_gesture::resized((s0, v0), f64::from(d.x / z), f64::from(dy / z), z);
+        let b = &app.session.tools.brush;
+        if b.size != size || (if vary { b.hardness } else { b.opacity }) != v {
+            let brush = if vary { json!({ "size": size, "hardness": v }) } else { json!({ "size": size, "opacity": v }) };
+            if let Err(e) = app.run("tools.setBrush", json!({ "brush": brush, "coalesce": format!("brush-resize:p{key}") })) {
+                app.ui.status = e;
+            }
+        }
+    }
+    let b = &app.session.tools.brush;
+    let r = (b.size * z / 2.0).max(1.0);
+    painter.circle_stroke(anchor, r, egui::Stroke::new(2.5, Color32::from_black_alpha(140)));
+    painter.circle_stroke(anchor, r, egui::Stroke::new(1.0, Color32::WHITE));
+    let (label, val) = if vary { ("Hardness", b.hardness) } else { ("Opacity", b.opacity) };
+    let text = format!("{} {:.0} px   {} {:.0}%", tl!("Size"), b.size, tl!(label), val * 100.0);
+    if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
+        painter.text(p + egui::vec2(16.0, 16.0), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(12.0), Color32::WHITE);
+    }
+    ctx.set_cursor_icon(egui::CursorIcon::None);
+    true
+}
+
+/// The 0.7 on-canvas brush resize gesture (`tools::brush_resize` there), which the projection view runs itself: 0.24's
+/// flat-canvas resize is the framework's `BrushResize`, which needs the canvas's view space. The rates are 0.24's.
+mod resize_gesture {
+    use crate::state::Tool;
+    use photocraft_engine::paint::MAX_BRUSH_SIZE;
+
+    /// Screen points of vertical drag that take the hardness from 0 % to 100 % (0.24's rate).
+    pub(super) const HARDNESS_TRAVEL: f32 = 400.0;
+    /// The same for the opacity, with "Vary Round Brush Hardness on HUD" off (0.24's rate).
+    pub(super) const OPACITY_TRAVEL: f32 = 400.0;
+
+    /// Tools the gesture resizes: every painting tool, Quick Selection and the Selection Brush.
+    pub(super) fn applies(tool: Tool) -> bool {
+        tool.is_brushlike() || matches!(tool, Tool::QuickSelection | Tool::SelectionBrush)
+    }
+
+    /// Control+Alt (Control+Option on a Mac) with the primary button.
+    pub(super) fn is_gesture(mods: egui::Modifiers) -> bool {
+        mods.ctrl && mods.alt
+    }
+
+    /// Alt (Option) with the right button; Shift+Alt+right is the HUD Color Picker.
+    pub(super) fn is_right_gesture(mods: egui::Modifiers) -> bool {
+        mods.alt && !mods.shift
+    }
+
+    /// The diameter and hardness a drag from `start` by (`dx`, `dy`) document pixels gives at `zoom`.
+    pub(super) fn resized(start: (f32, f32), dx: f64, dy: f64, zoom: f32) -> (f32, f32) {
+        let dx = if dx.is_finite() { dx as f32 } else { 0.0 };
+        let dy = if dy.is_finite() { dy as f32 } else { 0.0 };
+        let zoom = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
+        let size = (start.0 + 2.0 * dx).round().clamp(1.0, MAX_BRUSH_SIZE);
+        let hardness = (start.1 + dy * zoom / HARDNESS_TRAVEL).clamp(0.0, 1.0);
+        (size, (hardness * 100.0).round() / 100.0)
+    }
 }
 
 /// Run `f` with the brush Size scaled by `k` (restored after).
@@ -139,8 +369,7 @@ pub(crate) fn look_keys(ctx: &egui::Context, cam: &mut ProjectionView) {
             Key::ArrowUp => (0.0, 1.0),
             Key::ArrowDown => (0.0, -1.0),
             Key::Home if m.is_none() => {
-                let d = ProjectionView::default();
-                (cam.yaw, cam.pitch, cam.fov) = (d.yaw, d.pitch, d.fov);
+                cam.reset();
                 continue;
             }
             _ => continue,
@@ -153,8 +382,7 @@ pub(crate) fn look_keys(ctx: &egui::Context, cam: &mut ProjectionView) {
 /// View › Reset View in live projection: looks straight ahead again (yaw, pitch and field of view reset).
 pub(crate) fn reset_view(app: &mut PhotocraftApp, idx: usize) -> Result<serde_json::Value, String> {
     let cam = app.ui.views.get_mut(idx).and_then(|v| v.projection.as_mut()).ok_or("no projection view")?;
-    let d = ProjectionView::default();
-    (cam.yaw, cam.pitch, cam.fov) = (d.yaw, d.pitch, d.fov);
+    cam.reset();
     app.ctx().request_repaint();
     Ok(serde_json::Value::Null)
 }
@@ -212,12 +440,11 @@ pub(crate) fn menu_run(app: &mut PhotocraftApp, id: &str, p: &serde_json::Value)
 
 /// Toggle the projection of document `idx`'s view; returns whether it is now on.
 pub fn toggle(app: &mut PhotocraftApp, idx: usize, on: Option<bool>) -> Result<bool, String> {
+    // A stroke still being written lands in the view it was drawn in.
+    commit::finish(app, true);
     let v = app.ui.views.get_mut(idx).ok_or("no document")?;
     let on = on.unwrap_or(v.projection.is_none());
     v.projection = if on { Some(ProjectionView { zoom: v.zoom, ..v.projection.unwrap_or_default() }) } else { None };
-    if on {
-        show_navigator(app);
-    }
     if on && !supported(app.ui.tool) {
         // Move, marquees, type…: start in the Hand tool so the view responds at once. The
         // toolbox and tool keys switch tools as usual.
@@ -271,6 +498,11 @@ pub fn supported(t: Tool) -> bool {
 }
 
 /// Whether document `idx`'s view shows the projection.
+/// `yaw` degrees wrapped to (−180, 180], as the view keeps it.
+pub(crate) fn wrap_yaw(yaw: f32) -> f32 {
+    photocraft_engine::equirect::wrap_deg(f64::from(yaw)) as f32
+}
+
 pub fn active(app: &PhotocraftApp, idx: usize) -> bool {
     app.ui.views.get(idx).is_some_and(|v| v.projection.is_some())
 }
@@ -287,6 +519,11 @@ pub(crate) fn show(
 ) -> crate::canvas::document_display::Shown {
     use craft::ui::contract::{Props, ShowContainer};
     let (idx, rect, ppp, output) = (pass.host.idx, pass.rect, pass.ppp, pass.output);
+    // Pen pressure, tilt and the eraser end for this frame (the 0.7 projection fix): the flat canvas's paint tool
+    // records each pointer's reading, which this view never runs, so a projection stroke read whatever the pen last
+    // reported there (often a lifted pen's zero, which painted nothing). A mouse has no reading: pressure 1.
+    let now_ms = ui.ctx().input(|i| i.time) * 1000.0;
+    app.stylus.record_pointer(now_ms, crate::stylus::StylusFeed::of(ui.ctx()).source().current());
     let label = crate::canvas::tabs::tab_title_at(app, idx, view.zoom * 100.0);
     let mut next = None;
     let shown = craft::ui::canvas::Canvas::new(label).id(pass.host.canvas_id()).show_at(ui, rect, |ui, body| {
@@ -304,15 +541,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, Color32::from_gray(28));
     let mut cam = view.projection.unwrap_or_default();
-    if app.ui.text_edit.is_none() && !crate::live_projection_text::typing(&ctx, idx) {
-        look_keys(ui.ctx(), &mut cam);
-    }
-    // The zoom commands act on `view.zoom`: turn their change into a field of view change.
-    if cam.zoom > 0.0 && view.zoom > 0.0 && (view.zoom - cam.zoom).abs() > 1e-6 {
-        cam.scale_fov(cam.zoom / view.zoom);
-    }
-    cam.zoom = view.zoom;
-
+    let doc_wh = app.session.documents().get(idx).map_or([2.0, 1.0], |d| [f64::from(d.doc.size.width.max(1)), f64::from(d.doc.size.height.max(1))]);
     let tool = app.ui.tool;
     // The framework's momentary Hand (Space unless rebound) while the canvas host saw it held, else Space itself:
     // this view runs no tool host, so the held key is also read here.
@@ -329,49 +558,167 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
         app.projection_live = None;
     }
     let paints = (matches!(tool, Tool::Brush | Tool::Eraser | Tool::CloneStamp) || retouch_cmd(app, tool, false).is_some()) && !looking;
+    let f = Frame { ctx, response, painter, rect, ppp, idx, tool, doc_wh, looking };
+    navigate(app, &f, &mut cam, &view);
+    let Some(doc) = app.session.documents().get(idx).map(|d| d.doc.clone()) else {
+        view.projection = Some(cam);
+        return view;
+    };
+    draw_view(app, &f, &cam, &doc, output);
+    let (vw, vh) = f.view_px();
+    // A released stroke still being written: its preview, until it lands.
+    commit::show(app, &f.ctx, &f.painter, rect, ppp, cam.projection(vw, vh, doc_wh).key());
+    let vp = cam.projection(vw, vh, doc_wh);
+    tools(app, &f, &mut cam, &vp, paints);
+    overlays(app, &f, &cam, &vp, &doc, paints);
+    view.projection = Some(cam);
+    view
+}
 
-    // Wheel: field of view about the view centre.
+/// What one frame of the live projection canvas works with.
+struct Frame {
+    ctx: egui::Context,
+    response: egui::Response,
+    painter: egui::Painter,
+    rect: Rect,
+    /// Device pixels per point.
+    ppp: f32,
+    idx: usize,
+    tool: Tool,
+    /// The document's width and height.
+    doc_wh: [f64; 2],
+    /// The Hand tool, Space or the middle button: the pointer turns the view.
+    looking: bool,
+}
+
+impl Frame {
+    /// The view's size in device pixels.
+    fn view_px(&self) -> (f64, f64) {
+        (f64::from(self.rect.width() * self.ppp), f64::from(self.rect.height() * self.ppp))
+    }
+    /// The rotated latlong's scale that fits the whole document in the view.
+    fn fit(&self) -> f64 {
+        let (vw, vh) = self.view_px();
+        (vw / self.doc_wh[0]).min(vh / self.doc_wh[1])
+    }
+    /// A pointer position as view device pixels.
+    fn to_view(&self, p: Pos2) -> [f64; 2] {
+        [f64::from((p.x - self.rect.min.x) * self.ppp), f64::from((p.y - self.rect.min.y) * self.ppp)]
+    }
+}
+
+/// Zoom (the commands, the wheel, the Zoom tool), look around (the Hand, Space, the middle
+/// button) and Look Through Camera: the view for this frame.
+fn navigate(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, view: &View) {
+    let (ctx, response, idx) = (&f.ctx, &f.response, f.idx);
+    let fit = f.fit();
+    // The zoom commands act on `view.zoom`: turn their change into a field of view change (a
+    // zoom of the rotated latlong).
+    if cam.zoom > 0.0 && view.zoom > 0.0 && (view.zoom - cam.zoom).abs() > 1e-6 {
+        if cam.latlong {
+            cam.zoom_latlong(f64::from(view.zoom / cam.zoom), fit);
+        } else {
+            cam.scale_fov(cam.zoom / view.zoom);
+        }
+    }
+    cam.zoom = view.zoom;
+    // Window › Spherical › Camera Coverage Map › Look Through Camera: the shot camera's view.
+    crate::spherical_coverage::take_look(app, idx, cam);
+    cam.mirror = !cam.latlong && crate::spherical_coverage::mirrors(app, idx);
+    cam.tilt = if cam.latlong { 0.0 } else { crate::spherical_coverage::view_roll(app, idx) };
+    let turned_from = [cam.yaw, cam.pitch, cam.fov];
+    // Wheel: field of view about the view centre (the rotated latlong: zoom).
     if response.hovered() {
         let dy = ctx.input(|i| i.smooth_scroll_delta.y);
         if dy != 0.0 {
-            cam.scale_fov((-dy * 0.002).exp());
+            zoom_by(cam, (dy * 0.002).exp(), fit);
         }
     }
-    // Keyboard look (arrows, Home) runs with the app's arrow keys: `move_mods::arrow_keys`.
-    if response.dragged() && (looking || !paints) {
-        if looking {
-            cam.look(response.drag_delta(), rect.height());
+    zoom_tool(app, f, cam);
+    // Keyboard look (arrows, Home): the view runs no tool host, so the keys are read here (`look_keys`); not while
+    // text is typed in the view or a text field has the keyboard.
+    if app.ui.text_edit.is_none() && !crate::live_projection_text::typing(ctx, idx) && !ctx.text_edit_focused() {
+        look_keys(ctx, cam);
+    }
+    // Look Through Camera with Lock Camera View: the drag doesn't turn it.
+    if response.dragged() && f.looking && !crate::spherical_coverage::holds_turn(app, idx, cam.latlong) {
+        if cam.latlong {
+            let s = if cam.scale > 0.0 { f64::from(cam.scale) } else { fit };
+            cam.pan_latlong(response.drag_delta() * f.ppp, s, f.doc_wh);
+        } else {
+            cam.look(response.drag_delta(), f.rect.height());
         }
     }
     cam.clamp();
+    if cam.latlong {
+        cam.settle_latlong(f.view_px().1, f.doc_wh, fit);
+    }
+    crate::spherical_coverage::turned_by_hand(app, turned_from, [cam.yaw, cam.pitch, cam.fov]);
     // A Free Transform holds the view: its handles live in it.
     if crate::live_projection_xform::holds_view(app, idx)
         && let Some(held) = view.projection
     {
-        cam = ProjectionView { zoom: cam.zoom, ..held };
+        *cam = ProjectionView { zoom: cam.zoom, ..held };
     }
+}
 
-    // GPU drawing.
-    let doc = app.session.documents()[idx].doc.clone();
+/// Zoom in by `f` (> 1): the field of view, or the rotated latlong's scale.
+fn zoom_by(cam: &mut ProjectionView, f: f32, fit: f64) {
+    if cam.latlong {
+        cam.zoom_latlong(f64::from(f), fit);
+    } else {
+        cam.scale_fov(1.0 / f);
+    }
+}
+
+/// The Zoom tool and the temporary Zoom keys (⌘Space, ⌘⌥Space): a drag is a scrubby zoom
+/// (right zooms in, as on the flat canvas), a click steps in (⌥ or Zoom Out: out).
+fn zoom_tool(app: &PhotocraftApp, f: &Frame, cam: &mut ProjectionView) {
+    use craft::ui::canvas::MomentaryCommands;
+    let held = app.canvas_tools.momentary.held();
+    let zooming = f.tool == Tool::Zoom || matches!(held, Some(MomentaryCommands::ZoomIn | MomentaryCommands::ZoomOut));
+    if f.looking || !zooming {
+        return;
+    }
+    let out = f.ctx.input(|i| i.modifiers.alt) || matches!(held, Some(MomentaryCommands::ZoomOut));
+    let dx = f.response.drag_delta().x;
+    let k = if f.response.dragged() && app.ui.tool_options.zoom_scrubby && dx != 0.0 {
+        Some((dx * 0.01).exp())
+    } else if f.response.clicked() {
+        Some(if out { 1.0 / 1.5 } else { 1.5 })
+    } else {
+        None
+    };
+    if let Some(k) = k {
+        zoom_by(cam, k, f.fit());
+    }
+}
+
+/// Draw the document through the view on the GPU canvas (or say why it can't).
+fn draw_view(app: &mut PhotocraftApp, f: &Frame, cam: &ProjectionView, doc: &photocraft_doc::Document, output: Option<u32>) {
+    let (ctx, idx, rect, ppp) = (&f.ctx, f.idx, f.rect, f.ppp);
+    let (vw, vh) = f.view_px();
+    let vp = cam.projection(vw, vh, f.doc_wh);
+    // View › Level Panorama preview: the view looks up the latlong through the level rotation.
+    let level_q = crate::live_projection_level::preview(ctx, idx);
+    let seen_vp = match &level_q {
+        Some(q) => vp.rotated(&photocraft_engine::projected_transform::transpose_rot(q)),
+        None => vp,
+    };
     // What the view shows on the latlong: the GPU budget focuses there and a background
     // redraw (large documents, v0.10) finishes those blocks first.
-    // View › Level Panorama preview: the view looks up the latlong through the level rotation.
-    let level_q = crate::live_projection_level::preview(&ctx, idx);
-    let seen = {
-        let vp = ViewProjection::new(cam.camera(), f64::from(rect.width() * ppp), f64::from(rect.height() * ppp));
-        let vp = match &level_q {
-            Some(q) => vp.rotated(&photocraft_engine::projected_transform::transpose_rot(q)),
-            None => vp,
-        };
-        let rects = photocraft_engine::equirect::view_rect_to_equirect(&vp, [0.0, 0.0, vp.w, vp.h], doc.size.width, doc.size.height, 2.0);
-        rects.iter().fold(photocraft_geom::Rect::EMPTY, |acc, r| {
+    let seen = photocraft_engine::equirect::view_rect_to_equirect(&seen_vp, [0.0, 0.0, vp.w, vp.h], doc.size.width, doc.size.height, 2.0).iter().fold(
+        photocraft_geom::Rect::EMPTY,
+        |acc, r| {
             let r = photocraft_geom::Rect::new(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32);
             if acc.is_empty() { r } else { acc.union(&r) }
-        })
-    };
+        },
+    );
     let full = photocraft_geom::Rect::new(0, 0, doc.size.width as i32, doc.size.height as i32);
     let seen = if seen.is_empty() { full } else { seen.intersect(&full) };
-    let gpu = if app.gpu.is_some() { crate::canvas::projection_gpu(app, &ctx, idx, seen, output) } else { None };
+    let gpu = if app.gpu.is_some() { crate::canvas::projection_gpu(app, ctx, idx, seen, output) } else { None };
+    // The 32-bit preview tone the canvas shows the document through, for the stroke previews over it.
+    ctx.data_mut(|d| d.insert_temp(tone_id(), gpu.as_ref().and_then(|g| g.1)));
     if let Some((display, hdr)) = gpu {
         let params = crate::gpu_canvas::ViewParams {
             doc: doc.id.0,
@@ -383,13 +730,18 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             display,
             output: output.unwrap_or(0),
             hdr,
-            projection: Some([cam.yaw, cam.pitch, cam.fov]),
+            projection: Some(crate::gpu_canvas::ProjectionParams {
+                camera: [cam.yaw, cam.pitch, cam.fov],
+                mirror: cam.mirror && !cam.latlong,
+                roll: if cam.latlong { 0.0 } else { cam.tilt },
+                latlong: vp.latlong_rot().zip(vp.latlong_rect()).map(|(q, r)| (q.map(|row| row.map(|v| v as f32)), r.map(|v| v as f32 / ppp))),
+            }),
             projection_rot: level_q.as_ref().map(crate::live_projection_level::shader_quaternion),
         };
-        crate::gpu_canvas::GpuCanvas::paint(&painter, rect, params);
+        crate::gpu_canvas::GpuCanvas::paint(&f.painter, rect, params);
     } else {
         // Over the GPU budget (Preferences › Performance › GPU Memory) or no GPU canvas.
-        painter.text(
+        f.painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "Equirectangular Live Projection needs the GPU canvas: raise Preferences › Performance › GPU Memory",
@@ -397,230 +749,79 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             Color32::LIGHT_GRAY,
         );
     }
+    // Window › Spherical › Camera Coverage Map › Look Through Camera: the plate's gate.
+    if !cam.latlong {
+        crate::spherical_coverage::draw_gate(app, &f.painter, rect, idx, [cam.yaw, cam.pitch, cam.fov]);
+    }
+}
 
-    // Painting: collect the stroke in view device pixels, commit it on release.
-    let to_view = |p: Pos2| -> [f64; 2] { [f64::from((p.x - rect.min.x) * ppp), f64::from((p.y - rect.min.y) * ppp)] };
-    let vp = ViewProjection::new(cam.camera(), f64::from(rect.width() * ppp), f64::from(rect.height() * ppp));
-    let brush_scale = brush_scale(app, &cam, &vp, idx);
-    let size_px = app.session.tools.brush.size * brush_scale;
+/// The tool under the pointer: transform handles, brush resizing, the painting tools, the
+/// other tools through the view, or the Hand.
+fn tools(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &ViewProjection, paints: bool) {
+    let (ctx, response, painter, rect, ppp, idx, tool, looking) = (&f.ctx, &f.response, &f.painter, f.rect, f.ppp, f.idx, f.tool, f.looking);
+    let brush_scale = brush_scale(app, cam, vp, idx);
     let cloning = matches!(tool, Tool::CloneStamp | Tool::Healing);
     let alt = ctx.input(|i| i.modifiers.alt);
     // Free Transform's handles take the pointer while it is up, whatever the tool.
     // Level Panorama: its guides and horizon picks; the tools are off while its panel is open.
-    let leveling = crate::live_projection_level::holds(&ctx, idx);
-    crate::live_projection_level::canvas(&ctx, &response, &painter, rect, ppp, idx, &vp);
-    let transforming = leveling || crate::live_projection_xform::transform(app, &ctx, &response, &painter, rect, ppp, idx);
-    if transforming {
+    let leveling = crate::live_projection_level::holds(ctx, idx);
+    crate::live_projection_level::canvas(ctx, response, painter, rect, ppp, idx, vp);
+    let transforming = leveling || crate::live_projection_xform::transform(app, ctx, response, painter, rect, ppp, idx);
+    // A pen's side button: 0.24 has no tablet hook for it (`paint_mouse::canvas_buttons` reads egui's buttons), so
+    // only egui's secondary button counts here.
+    let physical_right = false;
+    let resizing = !transforming && !looking && brush_resize(app, ctx, response, painter, tool, brush_scale / ppp, physical_right);
+    if transforming || resizing {
     } else if paints && cloning && alt {
-        // ⌥/Alt-click (or press) sets the source: a direction, so looking around keeps it.
-        if (response.clicked() || response.drag_started())
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let [x, y] = to_view(p);
-            cam.clone_source = Some(vp.view_to_dir(x, y));
-            cam.clone_rotation = None;
-            app.ui.status = "Clone source set".into();
-            app.ui.status_error = false;
-        }
-        if let Some(h) = response.hover_pos().filter(|_| response.hovered()) {
-            crosshair(&painter, h, Color32::WHITE);
-            ctx.set_cursor_icon(egui::CursorIcon::None);
-        }
+        set_clone_source(app, f, cam, vp);
     } else if paints {
-        let pressure = f64::from(app.stylus.pressure());
-        // Right-click: the Brush Preset picker, as on the flat canvas.
-        if response.secondary_clicked()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            crate::brush_picker::open(app, [p.x, p.y]);
-        }
-        let start = |app: &mut PhotocraftApp, cam: &ProjectionView, first: [f64; 3]| -> Option<Live> {
-            let alt = ctx.input(|i| i.modifiers.alt);
-            if let Some((flat_cmd, mut fp)) = retouch_cmd(app, tool, alt) {
-                // Retouch and paint tools: the flat tool on the view (`paint.projectedTool`).
-                fp["target"] = crate::canvas::paint_target(app);
-                let mut p = json!({"command": flat_cmd, "params": fp, "projection": view_json(cam, &vp)});
-                let q = if tool == Tool::Healing {
-                    let q = clone_rotation_for(app, cam, &vp, first)?;
-                    p["rotation"] = json!(q.concat());
-                    Some(q)
-                } else {
-                    None
-                };
-                return match photocraft_engine::projected_tool::ProjectedTool::new(&app.session, &p) {
-                    Ok(t) => Some(Live {
-                        doc: idx,
-                        cmd: "paint.projectedTool",
-                        params: p,
-                        rotation: q,
-                        points: vec![first],
-                        preview: LivePreview::Tool(Box::new(t)),
-                        texture: None,
-                        shown: None,
-                        rendered: 0,
-                        last: 0.0,
-                        cost: 0.0,
-                    }),
-                    Err(e) => {
-                        app.ui.status = e.to_string();
-                        app.ui.status_error = true;
-                        None
-                    }
-                };
-            }
-            let (cmd, p, q) = if cloning {
-                let q = clone_rotation_for(app, cam, &vp, first)?;
-                ("paint.projectedClone", clone_params(app, cam, &vp, &q), Some(q))
-            } else {
-                ("paint.projectedStroke", brush_params(app, cam, &vp, tool == Tool::Eraser), None)
-            };
-            let preview = if cloning {
-                photocraft_engine::retouch_cmds::projected_clone_preview(&app.session, &p)
-            } else {
-                photocraft_engine::brush_cmds::ProjectedPreview::brush(&app.session, &p)
-            }
-            .map(LivePreview::Stroke);
-            match preview {
-                Ok(preview) => Some(Live {
-                    doc: idx,
-                    cmd,
-                    params: p,
-                    rotation: q,
-                    points: vec![first],
-                    preview,
-                    texture: None,
-                    shown: None,
-                    rendered: 0,
-                    last: 0.0,
-                    cost: 0.0,
-                }),
-                Err(e) => {
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
-                    None
-                }
-            }
-        };
-        if response.drag_started_by(PointerButton::Primary)
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let [x, y] = to_view(p);
-            app.projection_live = with_brush_scale(app, brush_scale, |app| start(app, &cam, [x, y, pressure]));
-        } else if response.dragged_by(PointerButton::Primary)
-            && let Some(p) = response.interact_pointer_pos()
-            && let Some(l) = app.projection_live.as_mut().filter(|l| l.doc == idx)
-        {
-            let [x, y] = to_view(p);
-            if l.points.last().is_none_or(|q| (q[0] - x).abs() + (q[1] - y).abs() > 0.25) {
-                l.points.push([x, y, pressure]);
-            }
-        }
-        let finished: Option<Live> = if response.drag_stopped_by(PointerButton::Primary) {
-            app.projection_live.take().filter(|l| l.doc == idx)
-        } else if response.clicked()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let [x, y] = to_view(p);
-            with_brush_scale(app, brush_scale, |app| start(app, &cam, [x, y, pressure]))
-        } else {
-            None
-        };
-        // The live preview: the real dabs (or cloned pixels), redrawn as points arrive.
-        if let Some(l) = app.projection_live.as_mut().filter(|l| l.doc == idx) {
-            l.draw(&ctx, &painter, rect, ppp);
-            ctx.request_repaint();
-        }
-        if let Some(mut l) = finished {
-            // Keep showing the stroke on the frame it is committed.
-            l.draw(&ctx, &painter, rect, ppp);
-            l.params["points"] = json!(l.points);
-            let cmd = l.cmd;
-            match with_brush_scale(app, brush_scale, |app| app.run(l.cmd, l.params)) {
-                Ok(v) => {
-                    if cloning {
-                        cam.clone_rotation = l.rotation.filter(|_| app.ui.tool_options.clone_aligned).map(|q| flat(&q));
-                    }
-                    // Say so when a stroke changed nothing, rather than leaving it a mystery.
-                    if cmd == "paint.projectedTool" && v["damage"].get(2).and_then(serde_json::Value::as_i64).is_some_and(|w| w <= 0) {
-                        app.ui.status = format!("{}: the stroke changed no pixels", tool_name(tool));
-                        app.ui.status_error = false;
-                    }
-                }
-                Err(e) => {
-                    app.ui.status = e;
-                    app.ui.status_error = true;
-                }
-            }
-        }
-        // Clone source crosshair: where the pointer (or the stroke) samples from.
-        if cloning && let Some(src) = cam.clone_source {
-            let live = app.projection_live.as_ref().filter(|l| l.doc == idx);
-            let at = live.and_then(|l| l.points.last().copied()).or_else(|| {
-                response.hover_pos().map(|h| {
-                    let [x, y] = to_view(h);
-                    [x, y, 1.0]
-                })
-            });
-            let first = live.and_then(|l| l.points.first().copied());
-            let shown = match (at, cam.clone_rotation.filter(|_| app.ui.tool_options.clone_aligned)) {
-                (Some(a), Some(q)) => vp.dir_to_view(rot(&rot_of(&q), vp.view_to_dir(a[0], a[1]))),
-                (Some(a), None) => {
-                    let start = first.unwrap_or(a);
-                    let q = rotation_between(vp.view_to_dir(start[0], start[1]), src);
-                    vp.dir_to_view(rot(&q, vp.view_to_dir(a[0], a[1])))
-                }
-                _ => vp.dir_to_view(src),
-            };
-            if let Some([x, y]) = shown {
-                let p = rect.min + vec2(x as f32, y as f32) / ppp;
-                if rect.contains(p) {
-                    crosshair(&painter, p, Color32::WHITE);
-                }
-            }
-        }
-        // Brush outline at the pointer.
-        if let Some(h) = response.hover_pos().filter(|_| response.hovered()) {
-            painter.circle_stroke(h, (size_px / ppp / 2.0).max(1.0), Stroke::new(1.0, Color32::from_white_alpha(200)));
-            painter.circle_stroke(h, (size_px / ppp / 2.0).max(1.0) + 1.0, Stroke::new(1.0, Color32::from_black_alpha(160)));
-            ctx.set_cursor_icon(egui::CursorIcon::None);
-        }
-    } else if crate::live_projection_misc::supported(tool) && !looking {
-        crate::live_projection_misc::tool(app, &ctx, &response, &painter, rect, ppp, &mut cam, &vp, idx, tool);
-    } else if crate::live_projection_text::supported(tool) && !looking {
-        crate::live_projection_text::tool(app, &ctx, &response, &painter, rect, ppp, &cam, &vp, idx, tool);
-    } else if crate::live_projection_path::supported(tool) && !looking {
-        crate::live_projection_path::tool(app, &ctx, &response, rect, ppp, &cam, &vp, idx, tool);
-    } else if tool == Tool::Move && !looking {
-        crate::live_projection_xform::move_tool(app, &ctx, &response, &painter, rect, ppp, &cam, &vp, idx);
-    } else if matches!(tool, Tool::Patch | Tool::ContentAwareMove) && !looking {
-        patch(app, &ctx, &response, &painter, rect, ppp, &cam, &vp, idx, tool);
-    } else if matches!(tool, Tool::Gradient | Tool::PaintBucket) && !looking {
-        fill_tool(app, &ctx, &response, &painter, rect, ppp, &cam, &vp, idx, tool);
-    } else if tool == Tool::RedEye && !looking {
-        if response.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
-        }
-        if response.clicked()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let [x, y] = to_view(p);
-            let o = &app.ui.tool_options;
-            let fp = json!({"pupilSize": o.red_eye_pupil_size.clamp(1.0, 100.0), "darken": o.red_eye_darken.clamp(0.0, 100.0), "target": crate::canvas::paint_target(app)});
-            let p = json!({"command": "paint.redEye", "params": fp, "points": [[x, y, 1.0]], "projection": view_json(&cam, &vp)});
-            if let Err(e) = app.run("paint.projectedTool", p) {
-                app.ui.status = e;
-                app.ui.status_error = true;
-            }
-        }
-    } else if crate::live_projection_select::supported(tool) && !looking {
-        crate::live_projection_select::tool(app, &ctx, &response, &painter, rect, ppp, cam.camera(), idx, tool);
-    } else if looking {
+        paint(app, f, cam, vp, brush_scale, physical_right);
+    } else if !looking {
+        other_tool(app, f, cam, vp);
+    } else if response.dragged() {
         // Only over the canvas (or while dragging from it): the cursor is per frame and global.
-        if response.dragged() {
-            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if response.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::Grab);
-        }
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if response.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::Grab);
+    }
+}
+
+/// ⌥/Alt-click (or press) sets the Clone Stamp's source: a direction, so looking around keeps it.
+fn set_clone_source(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &ViewProjection) {
+    if (f.response.clicked() || f.response.drag_started())
+        && let Some(p) = f.response.interact_pointer_pos()
+    {
+        let [x, y] = f.to_view(p);
+        cam.clone_source = Some(vp.view_to_dir(x, y));
+        cam.clone_rotation = None;
+        app.ui.status = "Clone source set".into();
+        app.ui.status_error = false;
+    }
+    if let Some(h) = f.response.hover_pos().filter(|_| f.response.hovered()) {
+        crosshair(&f.painter, h, Color32::WHITE);
+        f.ctx.set_cursor_icon(egui::CursorIcon::None);
+    }
+}
+
+/// The tools that aren't painting or looking: each through the view, or not available.
+fn other_tool(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &ViewProjection) {
+    let (ctx, response, painter, rect, ppp, idx, tool) = (&f.ctx, &f.response, &f.painter, f.rect, f.ppp, f.idx, f.tool);
+    if crate::live_projection_misc::supported(tool) {
+        crate::live_projection_misc::tool(app, ctx, response, painter, rect, ppp, cam, vp, idx, tool);
+    } else if crate::live_projection_text::supported(tool) {
+        crate::live_projection_text::tool(app, ctx, response, painter, rect, ppp, cam, vp, idx, tool);
+    } else if crate::live_projection_path::supported(tool) {
+        crate::live_projection_path::tool(app, ctx, response, rect, ppp, cam, vp, idx, tool);
+    } else if tool == Tool::Move {
+        crate::live_projection_xform::move_tool(app, ctx, response, painter, rect, ppp, cam, vp, idx);
+    } else if matches!(tool, Tool::Patch | Tool::ContentAwareMove) {
+        patch(app, ctx, response, painter, rect, ppp, cam, vp, idx, tool);
+    } else if matches!(tool, Tool::Gradient | Tool::PaintBucket) {
+        fill_tool(app, ctx, response, painter, rect, ppp, cam, vp, idx, tool);
+    } else if tool == Tool::RedEye {
+        red_eye(app, f, cam, vp);
+    } else if crate::live_projection_select::supported(tool) {
+        crate::live_projection_select::tool(app, ctx, response, painter, rect, ppp, *vp, idx, tool);
     } else if response.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
         if response.clicked() || response.drag_started() {
@@ -628,46 +829,258 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
             app.ui.status_error = false;
         }
     }
+}
+
+/// Red Eye: a click runs it through the view.
+fn red_eye(app: &mut PhotocraftApp, f: &Frame, cam: &ProjectionView, vp: &ViewProjection) {
+    if f.response.hovered() {
+        f.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if f.response.clicked()
+        && let Some(p) = f.response.interact_pointer_pos()
+    {
+        let [x, y] = f.to_view(p);
+        let o = &app.ui.tool_options;
+        let fp = json!({"pupilSize": o.red_eye_pupil_size.clamp(1.0, 100.0), "darken": o.red_eye_darken.clamp(0.0, 100.0), "target": crate::canvas::paint_target(app)});
+        let p = json!({"command": "paint.redEye", "params": fp, "points": [[x, y, 1.0]], "projection": view_json(cam, vp)});
+        if let Err(e) = app.run("paint.projectedTool", p) {
+            app.ui.status = e;
+            app.ui.status_error = true;
+        }
+    }
+}
+
+/// Brush, Eraser, Clone Stamp and the retouch tools: collect the stroke in view device pixels,
+/// preview it live and commit it on release.
+fn paint(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &ViewProjection, brush_scale: f32, physical_right: bool) {
+    let (ctx, response, painter, rect, ppp, idx) = (&f.ctx, &f.response, &f.painter, f.rect, f.ppp, f.idx);
+    let pressure = f64::from(app.stylus.pressure());
+    let alt = ctx.input(|i| i.modifiers.alt);
+    // Right-click: the Brush Preset picker, as on the flat canvas (Alt with it resizes). The pen's side button
+    // (the 0.7 barrel-press service) isn't wired in this build: `physical_right` is false.
+    let _ = physical_right;
+    if response.secondary_clicked()
+        && !alt
+        && let Some(p) = response.interact_pointer_pos().or_else(|| response.hover_pos())
+    {
+        crate::brush_picker::open(app, [p.x, p.y]);
+    }
+    if response.drag_started_by(PointerButton::Primary)
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let [x, y] = f.to_view(p);
+        app.projection_live = with_brush_scale(app, brush_scale, |app| start_stroke(app, f, cam, vp, [x, y, pressure]));
+    } else if response.dragged_by(PointerButton::Primary)
+        && let Some(p) = response.interact_pointer_pos()
+        && let Some(l) = app.projection_live.as_mut().filter(|l| l.doc == idx)
+    {
+        let [x, y] = f.to_view(p);
+        if l.points.last().is_none_or(|q| (q[0] - x).abs() + (q[1] - y).abs() > 0.25) {
+            l.points.push([x, y, pressure]);
+        }
+    }
+    let finished: Option<Live> = if response.drag_stopped_by(PointerButton::Primary) {
+        app.projection_live.take().filter(|l| l.doc == idx)
+    } else if response.clicked()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let [x, y] = f.to_view(p);
+        with_brush_scale(app, brush_scale, |app| start_stroke(app, f, cam, vp, [x, y, pressure]))
+    } else {
+        None
+    };
+    // The live preview: the real dabs (or cloned pixels), redrawn as points arrive.
+    if let Some(l) = app.projection_live.as_mut().filter(|l| l.doc == idx) {
+        l.draw(ctx, painter, rect, ppp);
+        ctx.request_repaint();
+    }
+    if let Some(l) = finished {
+        finish_stroke(app, f, cam, vp, brush_scale, l);
+    }
+    clone_source_marker(app, f, cam, vp);
+    // Brush outline at the pointer.
+    if let Some(h) = response.hover_pos().filter(|_| response.hovered()) {
+        let r = (app.session.tools.brush.size * brush_scale / ppp / 2.0).max(1.0);
+        painter.circle_stroke(h, r, Stroke::new(1.0, Color32::from_white_alpha(200)));
+        painter.circle_stroke(h, r + 1.0, Stroke::new(1.0, Color32::from_black_alpha(160)));
+        ctx.set_cursor_icon(egui::CursorIcon::None);
+    }
+}
+
+/// A stroke starting at `first` (view device pixels, pressure): its command and live preview.
+fn start_stroke(app: &mut PhotocraftApp, f: &Frame, cam: &ProjectionView, vp: &ViewProjection, first: [f64; 3]) -> Option<Live> {
+    let (tool, idx) = (f.tool, f.idx);
+    let cloning = matches!(tool, Tool::CloneStamp | Tool::Healing);
+    let alt = f.ctx.input(|i| i.modifiers.alt);
+    let live = |cmd: &'static str, params: serde_json::Value, rotation: Option<Rot>, preview: LivePreview| Live {
+        doc: idx,
+        cmd,
+        params,
+        rotation,
+        points: vec![first],
+        preview,
+        texture: None,
+        shown: None,
+        rendered: 0,
+        last: 0.0,
+        cost: 0.0,
+        tone: None,
+    };
+    let fail = |app: &mut PhotocraftApp, e: String| {
+        app.ui.status = e;
+        app.ui.status_error = true;
+    };
+    if let Some((flat_cmd, mut fp)) = retouch_cmd(app, tool, alt) {
+        // Retouch and paint tools: the flat tool on the view (`paint.projectedTool`).
+        fp["target"] = crate::canvas::paint_target(app);
+        let mut p = json!({"command": flat_cmd, "params": fp, "projection": view_json(cam, vp)});
+        let q = if tool == Tool::Healing {
+            let q = clone_rotation_for(app, cam, vp, first)?;
+            p["rotation"] = json!(q.concat());
+            Some(q)
+        } else {
+            None
+        };
+        return match photocraft_engine::projected_tool::ProjectedTool::new(&app.session, &p) {
+            Ok(t) => Some(live("paint.projectedTool", p, q, LivePreview::Tool(Box::new(t)))),
+            Err(e) => {
+                fail(app, e.to_string());
+                None
+            }
+        };
+    }
+    let (cmd, p, q) = if cloning {
+        let q = clone_rotation_for(app, cam, vp, first)?;
+        ("paint.projectedClone", clone_params(app, cam, vp, &q), Some(q))
+    } else {
+        ("paint.projectedStroke", brush_params(app, cam, vp, tool == Tool::Eraser), None)
+    };
+    let preview = if cloning {
+        // Resampled on a worker: the click that starts the stroke doesn't wait for it.
+        photocraft_engine::retouch_cmds::projected_clone_preview_job(&app.session, &p).map(LivePreview::build)
+    } else {
+        photocraft_engine::brush_cmds::ProjectedPreview::brush(&app.session, &p).map(|p| LivePreview::Stroke(Box::new(p)))
+    };
+    match preview {
+        Ok(preview) => Some(live(cmd, p, q, preview)),
+        Err(e) => {
+            fail(app, e.to_string());
+            None
+        }
+    }
+}
+
+/// A finished stroke: a Brush, Eraser or Clone Stamp stroke is written on a worker thread
+/// (`live_projection_commit`), its preview staying until it lands; other tools commit here.
+fn finish_stroke(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &ViewProjection, brush_scale: f32, mut l: Live) {
+    let cloning = matches!(f.tool, Tool::CloneStamp | Tool::Healing);
+    // Keep showing the stroke on the frame it is committed.
+    l.draw(&f.ctx, &f.painter, f.rect, f.ppp);
+    l.params["points"] = json!(l.points);
+    let aligned = |app: &PhotocraftApp, q: Option<Rot>| q.filter(|_| app.ui.tool_options.clone_aligned).map(|q| flat(&q));
+    if matches!(l.cmd, "paint.projectedStroke" | "paint.projectedClone") {
+        let rotation = l.rotation;
+        match commit::start(app, l, brush_scale, vp.key()) {
+            Ok(()) => {
+                if cloning {
+                    // Aligned: the next stroke keeps this one's source offset.
+                    cam.clone_rotation = aligned(app, rotation);
+                }
+                return;
+            }
+            Err(back) => l = *back,
+        }
+    }
+    let cmd = l.cmd;
+    match with_brush_scale(app, brush_scale, |app| app.run(l.cmd, l.params)) {
+        Ok(v) => {
+            if cloning {
+                cam.clone_rotation = aligned(app, l.rotation);
+            }
+            // Say so when a stroke changed nothing, rather than leaving it a mystery.
+            if cmd == "paint.projectedTool" && v["damage"].get(2).and_then(serde_json::Value::as_i64).is_some_and(|w| w <= 0) {
+                app.ui.status = format!("{}: the stroke changed no pixels", tool_name(f.tool));
+                app.ui.status_error = false;
+            }
+        }
+        Err(e) => {
+            app.ui.status = e;
+            app.ui.status_error = true;
+        }
+    }
+}
+
+/// The Clone Stamp's (or Healing Brush's) source crosshair: where the pointer, or the stroke,
+/// samples from.
+fn clone_source_marker(app: &PhotocraftApp, f: &Frame, cam: &ProjectionView, vp: &ViewProjection) {
+    if !matches!(f.tool, Tool::CloneStamp | Tool::Healing) {
+        return;
+    }
+    let Some(src) = cam.clone_source else { return };
+    let live = app.projection_live.as_ref().filter(|l| l.doc == f.idx);
+    let at = live.and_then(|l| l.points.last().copied()).or_else(|| {
+        f.response.hover_pos().map(|h| {
+            let [x, y] = f.to_view(h);
+            [x, y, 1.0]
+        })
+    });
+    let first = live.and_then(|l| l.points.first().copied());
+    let shown = match (at, cam.clone_rotation.filter(|_| app.ui.tool_options.clone_aligned)) {
+        (Some(a), Some(q)) => vp.dir_to_view(rot(&rot_of(&q), vp.view_to_dir(a[0], a[1]))),
+        (Some(a), None) => {
+            let start = first.unwrap_or(a);
+            let q = rotation_between(vp.view_to_dir(start[0], start[1]), src);
+            vp.dir_to_view(rot(&q, vp.view_to_dir(a[0], a[1])))
+        }
+        _ => vp.dir_to_view(src),
+    };
+    if let Some([x, y]) = shown {
+        let p = f.rect.min + vec2(x as f32, y as f32) / f.ppp;
+        if f.rect.contains(p) {
+            crosshair(&f.painter, p, Color32::WHITE);
+        }
+    }
+}
+
+/// Over everything: the right-click menu, marching ants, the analysis markers and guides, the
+/// work path and the camera readout.
+fn overlays(app: &mut PhotocraftApp, f: &Frame, cam: &ProjectionView, vp: &ViewProjection, doc: &photocraft_doc::Document, paints: bool) {
+    let (ctx, response, painter, rect, ppp, idx, tool) = (&f.ctx, &f.response, &f.painter, f.rect, f.ppp, f.idx, f.tool);
     // Right-click: the tool's canvas context menu (selection tools: Deselect, Select Inverse,
     // Feather, Layer via Copy…; Hand and Zoom: the view menu), as on the flat canvas. The
-    // painting tools open the brush picker above.
+    // painting tools open the brush picker in `paint`.
     if response.secondary_clicked()
         && !paints
         && let Some(p) = response.interact_pointer_pos()
     {
-        let [x, y] = to_view(p);
+        let [x, y] = f.to_view(p);
         let d = vp.view_to_equirect(x, y, f64::from(doc.size.width), f64::from(doc.size.height));
         let m = ctx.input(|i| i.modifiers);
         let mods = craft::keymap::Mods { cmd: m.mac_cmd, ctrl: m.ctrl, alt: m.alt, shift: m.shift };
         // The canvas's own router: the tool's menu, the view menu (Hand, Zoom) or the brush picker.
         crate::canvas_tool_menu::open_at(app, tool, mods, p, d, None);
     }
-    crate::live_projection_select::ants(app, &ctx, &painter, rect, ppp, cam.camera(), idx);
+    crate::live_projection_select::ants(app, ctx, painter, rect, ppp, *vp, idx);
     app.projection_view_px = Some((idx, vp.w, vp.h));
     // Count, Note and Color Sampler markers, through the sphere (hidden behind the camera).
-    if let Some((iw, ih)) = app.session.documents().get(idx).map(|st| (f64::from(st.doc.size.width), f64::from(st.doc.size.height))) {
-        let to = |x: f64, y: f64| -> Option<Pos2> {
-            let [vx, vy] = vp.equirect_to_view(x, y, iw, ih)?;
-            let p = rect.min + vec2(vx as f32, vy as f32) / ppp;
-            rect.expand(20.0).contains(p).then_some(p)
-        };
-        crate::live_projection_misc::draw_markers(app, &painter, &to);
-        if let Some(doc) = app.session.documents().get(idx).map(|st| st.doc.clone()) {
-            let to = |x: f64, y: f64| -> Option<Pos2> {
-                let [vx, vy] = vp.equirect_to_view(x, y, iw, ih)?;
-                Some(rect.min + vec2(vx as f32, vy as f32) / ppp)
-            };
-            crate::live_projection_misc::draw_guides(app, &painter.with_clip_rect(rect), &doc, &to);
-        }
-    }
-    crate::live_projection_path::draw(app, &ctx, &painter, rect, ppp, &vp, idx, tool);
+    let (iw, ih) = (f64::from(doc.size.width), f64::from(doc.size.height));
+    let to = |x: f64, y: f64| -> Option<Pos2> {
+        let [vx, vy] = vp.equirect_to_view(x, y, iw, ih)?;
+        let p = rect.min + vec2(vx as f32, vy as f32) / ppp;
+        rect.expand(20.0).contains(p).then_some(p)
+    };
+    crate::live_projection_misc::draw_markers(app, painter, &to);
+    let to = |x: f64, y: f64| -> Option<Pos2> {
+        let [vx, vy] = vp.equirect_to_view(x, y, iw, ih)?;
+        Some(rect.min + vec2(vx as f32, vy as f32) / ppp)
+    };
+    crate::live_projection_misc::draw_guides(app, &painter.with_clip_rect(rect), doc, &to);
+    crate::live_projection_path::draw(app, ctx, painter, (rect, ppp), vp, idx, tool);
     // Heads-up: camera readout.
     let label = format!("Live Projection   yaw {:.1}°   pitch {:.1}°   FOV {:.1}°", cam.yaw, cam.pitch, cam.fov);
     let at = rect.left_bottom() + vec2(8.0, -8.0);
     painter.text(at + vec2(1.0, 1.0), egui::Align2::LEFT_BOTTOM, &label, egui::FontId::proportional(12.0), Color32::from_black_alpha(200));
     painter.text(at, egui::Align2::LEFT_BOTTOM, &label, egui::FontId::proportional(12.0), Color32::from_white_alpha(230));
-    view.projection = Some(cam);
-    view
 }
 
 /// A projected stroke being drawn: its command, params (without points), the points so far
@@ -688,6 +1101,15 @@ pub struct Live {
     shown: Option<photocraft_geom::Rect>,
     /// Points rendered into the texture.
     rendered: usize,
+    /// The 32-bit preview tone it was rendered through (`tone_id`).
+    tone: Option<[f32; 2]>,
+}
+
+/// Where the projection canvas keeps this frame's View › 32-bit Preview Options (exposure
+/// stops, gamma) for the stroke previews drawn over it: the canvas shader applies them to the
+/// document, so the CPU-rendered preview must too.
+fn tone_id() -> egui::Id {
+    egui::Id::unique("pc-live-projection-tone")
 }
 
 impl Live {
@@ -699,21 +1121,36 @@ impl Live {
     /// Render new points with the real brush engine and draw the overlay over the view.
     fn draw(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, ppp: f32) {
         let now = ctx.input(|i| i.time);
-        // Each render redraws the whole stroke so far: on a long stroke wait about as long as
-        // the last render took (at least a frame, 50 ms for the retouch tools), so the preview
-        // never eats every frame and the pointer stays smooth.
-        // Brush strokes render every frame as before (test 11) unless a render is genuinely slow
-        // (over ~40 ms); only then wait about as long as it took.
+        // Brush strokes render only their new points each frame; the retouch tools redraw the
+        // whole stroke so far, so they wait at least 50 ms between renders. Either waits about
+        // as long as the last render took when one is genuinely slow (over ~40 ms), so the
+        // preview never eats every frame and the pointer stays smooth.
         let floor: f64 = if matches!(self.preview, LivePreview::Tool(_)) { 0.05 } else { 0.0 };
         let wait = if self.cost > 0.04 { self.cost } else { 0.0 };
         let throttled = now - self.last < floor.max(wait);
-        if self.rendered != self.points.len() && !throttled {
+        // The exposure changed under the preview: render it again through the new one.
+        let tone = ctx.data(|d| d.get_temp::<Option<[f32; 2]>>(tone_id())).flatten();
+        if let LivePreview::Building(rx) = &self.preview {
+            match rx.try_recv() {
+                Ok(Ok(p)) => {
+                    self.preview = LivePreview::Stroke(Box::new(p));
+                    self.rendered = 0;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(8)),
+                // No preview: the stroke still commits on release.
+                Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        let ready = !matches!(self.preview, LivePreview::Building(_));
+        if ready && (self.rendered != self.points.len() || tone != self.tone) && !throttled {
             self.rendered = self.points.len();
+            self.tone = tone;
             self.last = now;
             let t0 = crate::gpu_canvas::now_ms();
             let o = match &mut self.preview {
-                LivePreview::Stroke(p) => p.render(&self.points),
-                LivePreview::Tool(t) => t.preview(&self.points),
+                LivePreview::Stroke(p) => p.render_toned(&self.points, tone),
+                LivePreview::Tool(t) => t.preview_toned(&self.points, tone),
+                LivePreview::Building(_) => None,
             };
             self.cost = (crate::gpu_canvas::now_ms() - t0) / 1000.0;
             if let Some(o) = o {
@@ -729,6 +1166,16 @@ impl Live {
         if let (Some(t), Some(r)) = (&self.texture, self.shown) {
             let min = rect.min + vec2(r.x0 as f32, r.y0 as f32) / ppp;
             let at = Rect::from_min_size(min, vec2(r.width() as f32, r.height() as f32) / ppp);
+            // A rotated latlong: the stroke shows only on the panorama, not the margin around it.
+            let q = &self.params["projection"];
+            let g = |k: &str| q.get(k).and_then(serde_json::Value::as_f64).unwrap_or(1.0);
+            let clip = ViewProjection::from_json(q, g("width"), g("height"))
+                .latlong_rect()
+                .map(|[x, y, w, h]| Rect::from_min_size(rect.min + vec2(x as f32, y as f32) / ppp, vec2(w as f32, h as f32) / ppp).intersect(rect));
+            let painter = match clip {
+                Some(c) => painter.with_clip_rect(c.intersect(painter.clip_rect())),
+                None => painter.clone(),
+            };
             painter.image(t.id(), at, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
     }
@@ -837,7 +1284,7 @@ fn patch(
                     }
                     return;
                 }
-                if let Some(p) = crate::live_projection_select::params(app, Tool::Lasso, mode, &points, cam.camera(), vp.w, vp.h)
+                if let Some(p) = crate::live_projection_select::params(app, Tool::Lasso, mode, &points, *vp, vp.w, vp.h)
                     && let Err(e) = app.run("select.projected", p)
                 {
                     app.ui.status = e;
@@ -900,6 +1347,7 @@ fn patch(
                             rendered: 0,
                             last: 0.0,
                             cost: 0.0,
+                            tone: None,
                         };
                         // Patch takes no points: render once now.
                         l.draw(ctx, painter, rect, ppp);
@@ -977,6 +1425,7 @@ fn fill_tool(
                 rendered: 0,
                 last: 0.0,
                 cost: 0.0,
+                tone: None,
             }),
             Err(e) => {
                 app.ui.status = e.to_string();
@@ -1018,9 +1467,39 @@ fn fill_tool(
 /// What draws a live projected stroke.
 enum LivePreview {
     /// Brush, Eraser, Clone Stamp: the brush engine on the view.
-    Stroke(photocraft_engine::brush_cmds::ProjectedPreview),
+    Stroke(Box<photocraft_engine::brush_cmds::ProjectedPreview>),
     /// The retouch and paint tools: the flat tool re-run on the resampled view.
     Tool(Box<photocraft_engine::projected_tool::ProjectedTool>),
+    /// A Clone Stamp preview still being resampled on a worker thread.
+    Building(std::sync::mpsc::Receiver<photocraft_engine::Result<photocraft_engine::brush_cmds::ProjectedPreview>>),
+}
+
+impl LivePreview {
+    /// Run `job` on a worker thread (at once, here, if no thread can be started).
+    fn build(job: photocraft_engine::retouch_cmds::ClonePreviewJob) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
+        let theirs = slot.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pc-projected-clone-preview".into())
+            .spawn(move || {
+                if let Some(job) = theirs.lock().ok().and_then(|mut j| j.take()) {
+                    let _ = tx.send(job.run());
+                }
+            })
+            .is_ok();
+        if !spawned && let Some(job) = slot.lock().ok().and_then(|mut j| j.take()) {
+            return match job.run() {
+                Ok(p) => Self::Stroke(Box::new(p)),
+                Err(e) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = tx.send(Err(e));
+                    Self::Building(rx)
+                }
+            };
+        }
+        Self::Building(rx)
+    }
 }
 
 /// The flat command and options-bar params (without points and target) of a retouch or paint
@@ -1062,8 +1541,8 @@ fn bytemuck_flat(px: &[[u8; 4]]) -> &[u8] {
     px.as_flattened()
 }
 
-fn view_json(cam: &ProjectionView, vp: &ViewProjection) -> serde_json::Value {
-    json!({"yaw": cam.yaw, "pitch": cam.pitch, "fov": cam.fov, "width": vp.w, "height": vp.h})
+fn view_json(_cam: &ProjectionView, vp: &ViewProjection) -> serde_json::Value {
+    vp.to_json()
 }
 
 /// `paint.projectedStroke` params (without points) for the Brush or Eraser.
@@ -1123,6 +1602,46 @@ pub(crate) fn tool_name(t: Tool) -> String {
 mod tests {
     use super::*;
     use egui::Pos2;
+
+    #[test]
+    fn a_latlong_drag_only_turns_it_and_the_map_keeps_it_within_its_edges() {
+        let doc = [2000.0, 1000.0];
+        // Fitted (or smaller): a vertical drag doesn't move it; across turns it.
+        let mut v = ProjectionView { latlong: true, ..Default::default() };
+        v.pan_latlong(egui::vec2(100.0, 300.0), 0.5, doc);
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, -1.0);
+        assert!(v.yaw != 0.0 && v.pitch == 0.0 && v.roll == 0.0);
+        // Zoomed in (2 px per pixel, 600 px tall: 150 rows shown each side): a drag still only
+        // turns it; the map puts it elsewhere, but never past the top or the bottom.
+        v.scale = 2.0;
+        v.pan_latlong(egui::vec2(0.0, 5000.0), 2.0, doc);
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, -1.0);
+        v.center_v = 20.0;
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, 150.0);
+        v.center_v = 990.0;
+        v.settle_latlong(600.0, doc, 0.5);
+        assert_eq!(v.center_v, 850.0);
+        // Reset: as it opened.
+        (v.pitch, v.roll) = (20.0, 30.0);
+        v.reset();
+        let d = ProjectionView { latlong: true, ..Default::default() };
+        assert_eq!((v.yaw, v.pitch, v.roll, v.scale, v.center_v, v.fov), (d.yaw, d.pitch, d.roll, d.scale, d.center_v, d.fov));
+        assert!(v.latlong);
+    }
+
+    #[test]
+    fn a_latlong_zooms_out_well_past_the_fitted_size() {
+        let mut v = ProjectionView { latlong: true, ..Default::default() };
+        for _ in 0..200 {
+            v.zoom_latlong(0.8, 0.1);
+        }
+        assert!((f64::from(v.scale) - 0.1 * LATLONG_MIN_FIT).abs() < 1e-9, "{}", v.scale);
+        v.zoom_latlong(2.0, 0.1);
+        assert!(f64::from(v.scale) > 0.1 * LATLONG_MIN_FIT);
+    }
 
     #[test]
     fn look_follows_the_pointer_and_wraps() {
@@ -1192,13 +1711,5 @@ mod tests {
         assert_eq!(v.fov, MIN_FOV as f32);
         v.scale_fov(1e6);
         assert_eq!(v.fov, MAX_FOV as f32);
-    }
-}
-
-/// Turning the projection on shows the Navigator (Window › Navigator), which outlines the view
-/// on the latlong: the default Essentials workspace hides it.
-fn show_navigator(app: &mut PhotocraftApp) {
-    if let Err(e) = crate::panel_docking::show_panel(app, "navigator", Some(true)) {
-        app.ui.status = e;
     }
 }

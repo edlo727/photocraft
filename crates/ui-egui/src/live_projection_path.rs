@@ -60,8 +60,8 @@ fn grab_id(idx: usize) -> egui::Id {
     egui::Id::unique(("pc-live-projection-path-grab", idx))
 }
 
-fn view_json(cam: &ProjectionView, vp: &ViewProjection) -> Value {
-    json!({"yaw": cam.yaw, "pitch": cam.pitch, "fov": cam.fov, "width": vp.w, "height": vp.h})
+fn view_json(_cam: &ProjectionView, vp: &ViewProjection) -> Value {
+    vp.to_json()
 }
 
 fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -99,8 +99,12 @@ fn commit(app: &mut PhotocraftApp, cam: &ProjectionView, vp: &ViewProjection, kn
     }
 }
 
-/// The work path's anchors and handles in the view: `(subpath, knot, anchor, in, out)`.
-fn view_knots(app: &PhotocraftApp, vp: &ViewProjection) -> Vec<(usize, usize, Option<[f64; 2]>, Option<[f64; 2]>, Option<[f64; 2]>)> {
+/// A knot of the work path in the view: `(subpath, knot, anchor, in, out)`, each point `None`
+/// behind the camera.
+type ViewKnot = (usize, usize, Option<[f64; 2]>, Option<[f64; 2]>, Option<[f64; 2]>);
+
+/// The work path's anchors and handles in the view.
+fn view_knots(app: &PhotocraftApp, vp: &ViewProjection) -> Vec<ViewKnot> {
     let Some(st) = app.session.active() else { return Vec::new() };
     let Some(path) = st.doc.work_path.as_ref() else { return Vec::new() };
     let (iw, ih) = (f64::from(st.doc.size.width), f64::from(st.doc.size.height));
@@ -115,7 +119,8 @@ fn view_knots(app: &PhotocraftApp, vp: &ViewProjection) -> Vec<(usize, usize, Op
 }
 
 /// Draw the work path (and the draft) over the view.
-pub fn draw(app: &PhotocraftApp, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, ppp: f32, vp: &ViewProjection, idx: usize, tool: Tool) {
+/// `(rect, ppp)`: the canvas rect and its device pixels per point.
+pub fn draw(app: &PhotocraftApp, ctx: &egui::Context, painter: &egui::Painter, (rect, ppp): (Rect, f32), vp: &ViewProjection, idx: usize, tool: Tool) {
     let to_screen = |q: [f64; 2]| -> Pos2 { rect.min + vec2(q[0] as f32, q[1] as f32) / ppp };
     let line = |pts: Vec<Pos2>, closed: bool| {
         for (w, c) in [(3.0, Color32::from_black_alpha(120)), (1.0, Color32::from_rgb(60, 160, 255))] {
@@ -242,7 +247,7 @@ pub fn tool(
             }
             if response.drag_stopped() {
                 let knots: Vec<VKnot> = d.free.iter().map(|&a| VKnot { a, i: a, o: a, smooth: false }).collect();
-                let closed = d.free.len() > 3 && dist(d.free[0], *d.free.last().unwrap()) <= tol;
+                let closed = d.free.len() > 3 && d.free.last().is_some_and(|l| dist(d.free[0], *l) <= tol);
                 commit(app, cam, vp, &knots, closed);
                 ctx.data_mut(|x| x.remove::<Draft>(draft_id(idx)));
                 return;
@@ -441,9 +446,9 @@ pub fn intercept_run(app: &mut PhotocraftApp, id: &str, params: &Value) -> Optio
         return Some(app.run(id, p));
     }
     // Stroke Path: the brush along the path as seen in the view.
-    let vp = ViewProjection::new(cam.camera(), w, h);
     let st = app.session.active()?;
     let (iw, ih) = (f64::from(st.doc.size.width), f64::from(st.doc.size.height));
+    let vp = cam.projection(w, h, [iw, ih]);
     let path = match params.get("name").and_then(Value::as_str) {
         Some(n) if n != "work" => st.doc.paths.iter().find(|q| q.name == n).map(|q| q.path.clone()),
         _ => st.doc.work_path.clone(),
@@ -454,7 +459,7 @@ pub fn intercept_run(app: &mut PhotocraftApp, id: &str, params: &Value) -> Optio
         if closed && let Some(f) = pts.first().copied() {
             pts.push(f);
         }
-        let q = json!({"erase": false, "zoom": 1.0, "target": crate::canvas::paint_target(app), "points": pts, "projection": {"yaw": cam.yaw, "pitch": cam.pitch, "fov": cam.fov, "width": w, "height": h}});
+        let q = json!({"erase": false, "zoom": 1.0, "target": crate::canvas::paint_target(app), "points": pts, "projection": vp.to_json()});
         last = app.run("paint.projectedStroke", q);
         if last.is_err() {
             break;

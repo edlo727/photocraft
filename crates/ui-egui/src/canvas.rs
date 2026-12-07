@@ -189,6 +189,10 @@ pub fn canvas_view(
     let on_screen = ctx.layer_transform_to_global(ui.layer_id()).map_or(rect, |to_screen| to_screen * rect);
     craft::ui::runtime::pointer::follows_pointer(&ctx, on_screen);
     let idx = host.idx;
+    // A projection stroke written in the background lands once it is done (or once the projection is off).
+    if primary {
+        crate::live_projection::finish_commit(app, false);
+    }
     // The primary canvas keeps its view in `app.ui.views`: the pass starts from the stored view and stores the one it
     // ends with, unless something stored another view while the pass ran (a tool's commit that moved it), which then
     // stands; view commands asked of it meanwhile are kept for the next pass.

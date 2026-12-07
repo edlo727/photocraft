@@ -104,9 +104,11 @@ static FLOAT_LARGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub fn set_float_large(on: bool) -> bool {
     FLOAT_LARGE.swap(on, Ordering::Relaxed) != on
 }
-// Projection Edition: 12 more floats (`i`, `j`, `k`) for the live projection camera.
-const VIEW_UNIFORM_SIZE: u64 = 176;
-const VIEW_FLOATS: usize = 44;
+// Projection Edition / PhotoCraft VFX: 16 more floats (`i`–`k`, the live projection camera and
+// the Level Panorama turn) and 16 for Window › Spherical's rotated latlong, mirror and roll
+// (`l`–`o`).
+const VIEW_UNIFORM_SIZE: u64 = 240;
+const VIEW_FLOATS: usize = 60;
 const TILE_UNIFORM_SIZE: u64 = 32;
 
 /// Whether this view can use the GPU canvas. Flip and non-square pixel aspect correction are
@@ -141,12 +143,27 @@ pub struct ViewParams {
     /// (`ColorState::gpu_canvas_lut`).
     pub hdr: Option<[f32; 2]>,
     /// Projection Edition, View › Equirectangular Live Projection: the view shows the latlong
-    /// document through a perspective camera, `[yaw, pitch, vertical fov]` in degrees
+    /// document through a perspective camera, or as a rotated latlong (Window › Spherical)
     /// (live_projection.rs). `zoom`, `center` and `rotation` are then unused.
-    pub projection: Option<[f32; 3]>,
+    pub projection: Option<ProjectionParams>,
     /// View › Level Panorama preview: the unit quaternion `[x, y, z, w]` the projection view looks
     /// up the latlong through (live_projection_level.rs).
     pub projection_rot: Option<[f32; 4]>,
+}
+
+/// How [`ViewParams::projection`] shows the latlong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectionParams {
+    /// The perspective camera: `[yaw, pitch, vertical fov]` in degrees.
+    pub camera: [f32; 3],
+    /// A rotated latlong instead (`engine::equirect::ViewProjection::latlong`): the rotation
+    /// (row-major; a shown direction `d` looks along `rot · d`) and the drawn panorama's
+    /// `[x, y, w, h]` in points from the canvas rect's top-left corner.
+    pub latlong: Option<([[f32; 3]; 3], [f32; 4])>,
+    /// The perspective view mirrored left to right (`ViewProjection::mirrored`).
+    pub mirror: bool,
+    /// The perspective view turned about its view direction, degrees (`ViewProjection::rolled`).
+    pub roll: f32,
 }
 
 /// When high-bit documents get an `Rgba16Float` canvas texture.

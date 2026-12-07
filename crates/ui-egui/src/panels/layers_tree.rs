@@ -925,7 +925,8 @@ pub(super) fn adjustment_kind(adj: &Adjustment) -> Option<AdjustmentKind> {
         Adjustment::Threshold { .. } => AdjustmentKind::Threshold,
         Adjustment::GradientMap { .. } => AdjustmentKind::GradientMap,
         Adjustment::SelectiveColor { .. } => AdjustmentKind::SelectiveColor,
-        Adjustment::Unsupported { .. } => return None,
+        // PhotoCraft VFX's Grade and OCIO Colorspace have no Adjustments panel kind: the generic glyph.
+        Adjustment::Grade { .. } | Adjustment::OcioColorSpace { .. } | Adjustment::Unsupported { .. } => return None,
     })
 }
 
