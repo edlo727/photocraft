@@ -7,6 +7,7 @@
 
 use super::PhotocraftApp;
 use egui::RichText;
+use photocraft_engine::color_cmds::ColorExt;
 use photocraft_engine::proof_sim::ViewerChannel;
 use serde_json::{Value, json};
 

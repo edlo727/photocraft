@@ -467,6 +467,11 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
     if let Some(result) = crate::smart_svg_ui::intercept(app, id, &params) {
         return result;
     }
+    // PhotoCraft VFX: 16 / 8 Bits/Channel on a 32-bit document opens the depth dialog first;
+    // explicit params (CLI, MCP, Actions) run the engine directly.
+    if crate::depth_ui::fronts(app, id) && params.as_object().is_none_or(|o| o.is_empty()) {
+        return crate::depth_ui::open(app, id).map(dialog_reply).ok_or_else(|| "no document open".to_string());
+    }
     if id == "layer.selectUnderCursor" {
         return select_layer_under_cursor(app, ctx);
     }
