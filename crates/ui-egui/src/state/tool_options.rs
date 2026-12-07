@@ -128,6 +128,10 @@ pub struct ToolOptions {
     /// Brush and Pencil › Intensity on a 32-bit document (PhotoCraft VFX 0.7): the paint colour
     /// times 2^this (stops), above 1.0 for HDR glows and light passes.
     pub hdr_intensity: f32,
+    /// Brush › Large Brush Mode (PhotoCraft VFX 0.7): the Brush's dabs are drawn on the GPU
+    /// while the pen is down and the stroke is written once at release, off the UI thread
+    /// (`canvas::large_brush`). Off by default.
+    pub large_brush_mode: bool,
     pub tolerance: f32,
     pub contiguous: bool,
     pub anti_alias: bool,
@@ -619,6 +623,7 @@ impl Default for ToolOptions {
             projection_brush_doc_px: false,
             float_display_large: false,
             hdr_intensity: 0.0,
+            large_brush_mode: false,
             tolerance: 32.0,
             contiguous: true,
             anti_alias: true,

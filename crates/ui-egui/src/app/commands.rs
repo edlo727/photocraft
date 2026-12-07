@@ -11,6 +11,10 @@ impl PhotocraftApp {
         if !crate::live_projection::commit_tool_state_only(id) {
             crate::live_projection::finish_commit(self, true);
         }
+        // Released Large Brush Mode strokes land first too (`canvas::large_brush`).
+        if !crate::canvas::large_brush::tool_state_only(id) {
+            crate::canvas::large_brush::finish_commits(self, true);
+        }
         let params = if id == "select.findLayers" { crate::layer_filter_ui::find::params_for_run(self, params) } else { params };
         let library_change = matches!(id, "actions.clearAll" | "actions.reset" | "actions.replace" | "actions.undoLibrary");
         if library_change && let Err(error) = actions::library::idle(self, id) {

@@ -386,6 +386,8 @@ pub struct PhotocraftApp {
     pub(crate) projection_xform: Option<live_projection_xform::Xform>,
     pub(crate) projection_view_px: Option<(usize, f64, f64)>,
     live_stroke: Option<canvas::LiveStroke>,
+    /// Brush › Large Brush Mode: the stroke drawn on the GPU and the released ones landing.
+    large_brush: canvas::large_brush::LargeBrush,
     /// A live stroke just committed with its own pixels: the canvas caches that showed it
     /// refresh only what it drew after the step they showed (`canvas::damage_since`).
     committed_stroke: Option<canvas::CommittedStroke>,

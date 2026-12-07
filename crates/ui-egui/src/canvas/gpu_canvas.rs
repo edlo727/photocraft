@@ -44,6 +44,8 @@ mod residency;
 mod resources;
 mod setup;
 mod shaders;
+// Large Brush Mode's GPU stroke overlay (PhotoCraft VFX).
+mod stroke_overlay;
 mod texels;
 
 #[cfg(all(test, windows))]
@@ -251,11 +253,14 @@ impl GpuCanvas {
         };
         // Device loss and uncaptured errors mark this flag instead of panicking (#243).
         let health = photocraft_gpu::DeviceHealth::watch(&rs.device);
-        let mut res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off);
+        // Large Brush Mode builds pen-pressure opacity exactly where the GPU can (compute pass).
+        let exact = stroke_overlay::exact_dabs_supported(&rs.adapter);
+        let mut res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off, exact);
         res.health = health.clone();
         let info = rs.adapter.get_info();
         res.separate_mip_targets = separate_mip_targets(info.backend, info.vendor, std::env::var("PHOTOCRAFT_SEPARATE_MIPS").ok().as_deref());
         let vram = video_memory(&info);
+        res.stroke.set_card(vram);
         res.canvas_budget.store(canvas_budget(physical_memory(), vram), Ordering::Relaxed);
         let budget = res.canvas_budget.clone();
         let defer_px = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(DEFER_PX));
@@ -807,6 +812,8 @@ impl GpuCanvas {
             comp.set_composite_cache_budget(b);
         }
         comp.set_focus(res.compositor_focus);
+        // Large Brush Mode strokes painted into their layers, in their place in the stack.
+        comp.set_live_paint(res.stroke.live_paint(doc.id.0));
         let key = doc.id.0;
         let format = self.format_for(doc.depth, size);
         let fresh = res.docs.get(&key).is_none_or(|d| d.size != size || d.format != format);
@@ -911,6 +918,12 @@ impl GpuCanvas {
             }
         } else if fresh {
             res.docs.remove(&key);
+        }
+        // A stroke painted into its layer that the GPU memory budget couldn't hold a copy of the
+        // layer for: laid over the canvas instead, from this frame (no out-of-memory on a
+        // smaller card).
+        if comp.live_over_budget() {
+            res.stroke.lay_over_canvas(key, queue);
         }
         res.compositor = Some(comp);
         result

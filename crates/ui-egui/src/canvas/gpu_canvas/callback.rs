@@ -257,6 +257,8 @@ impl CallbackTrait for CanvasCallback {
         let (cos, sin) = if rot.abs() < 1e-8 { (1.0, 0.0) } else { (rot.cos(), rot.sin()) };
         let cen = self.params.center;
         pass.set_bind_group(2, res.luts.get(&(self.params.doc, self.params.output)).unwrap_or(&res.identity_lut), &[]);
+        // Large Brush Mode's stroke overlay (stroke_overlay.rs), or the idle one.
+        pass.set_bind_group(3, res.stroke.bind_group(self.params.doc), &[]);
         if self.params.projection.is_some() {
             // Live projection: every tile covers the whole view and keeps only the directions that land in it.
             pass.set_pipeline(&res.proj_pipeline);

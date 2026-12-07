@@ -70,6 +70,7 @@ impl PhotocraftApp {
             projection_xform: None,
             projection_view_px: None,
             live_stroke: None,
+            large_brush: Default::default(),
             committed_stroke: None,
             retouch_from_live: false,
             trail: None,

@@ -155,6 +155,9 @@ pub(crate) fn stroking(app: &PhotocraftApp) -> Option<&PaintStroke> {
 /// pass of the same frame (which sees only its own moves) never repeats the first one's.
 pub(crate) fn drain(app: &mut PhotocraftApp, state: &mut PaintState, _response: &ToolHostResponse) {
     let Some(stroke) = state.stroke.as_ref() else { return };
+    if super::large_brush::feed(app, stroke) {
+        return;
+    }
     feed_live_stroke(app, stroke);
     let ctx = app.ctx().clone();
     // The stroke is still painting what it was given: show its steps as they finish.
@@ -178,6 +181,7 @@ fn doc_point(cx: &ToolContext<'_>, pos: egui::Pos2) -> Option<[f64; 2]> {
 fn drop_stroke(app: &mut PhotocraftApp, state: &mut PaintState) {
     state.stroke = None;
     state.background_connection = None;
+    super::large_brush::end_stroke(app);
     app.live_stroke = None;
     app.session.clear_live_stroke();
     app.trail = None;
@@ -421,7 +425,13 @@ fn begin(app: &mut PhotocraftApp, state: &mut PaintState, pointer: &ToolPointer,
     if from.is_some() {
         app.stylus.record_point();
     }
-    app.live_stroke = if strokes_live(tool) { begin_live_stroke(app, &stroke) } else { None };
+    // Brush › Large Brush Mode draws the stroke on the GPU in place of the live stroke; any
+    // other stroke lands the released Large Brush Mode strokes first, so it sees them.
+    app.large_brush.stroke = super::large_brush::begin(app, &stroke);
+    if app.large_brush.stroke.is_none() {
+        super::large_brush::finish_commits(app, true);
+    }
+    app.live_stroke = if app.large_brush.stroke.is_none() && strokes_live(tool) { begin_live_stroke(app, &stroke) } else { None };
     if tool == Tool::MixerBrush && app.live_stroke.is_none() {
         use photocraft_engine::brush_cmds::mixer_live::LiveMixer;
         let p = stroke_params(app, &stroke, &app.stylus.stroke_points(&stroke.points));

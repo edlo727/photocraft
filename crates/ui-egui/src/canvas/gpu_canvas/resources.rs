@@ -1,4 +1,5 @@
 use super::budget::{canvas_budget, physical_memory};
+use super::stroke_overlay::StrokeGpu;
 use super::doc_textures::init_buffer;
 use super::shaders::{CANVAS_WGSL, ENCODE_WGSL, MIP_WGSL};
 use super::texels::LayerFit;
@@ -8,6 +9,8 @@ pub(super) struct Resources {
     pub(super) view_bgl: wgpu::BindGroupLayout,
     pub(super) tile_bgl: wgpu::BindGroupLayout,
     pub(super) tile_pipeline: wgpu::RenderPipeline,
+    /// Large Brush Mode's stroke overlay (bind group 3 of the canvas pipeline).
+    pub(super) stroke: StrokeGpu,
     /// Live projection (Projection Edition): the perspective view of a latlong document (`fs_proj`).
     pub(super) proj_pipeline: wgpu::RenderPipeline,
     pub(super) sampler: wgpu::Sampler,
@@ -234,7 +237,7 @@ fn pipeline(
 
 impl Resources {
     /// Create the shared canvas pipelines, layouts and display resources.
-    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, high: bool) -> Self {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, high: bool, exact_dabs: bool) -> Self {
         let module =
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("pc_canvas"), source: wgpu::ShaderSource::Wgsl(CANVAS_WGSL.into()) });
         let vis = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
@@ -273,9 +276,10 @@ impl Resources {
             label: Some("pc_display_lut"),
             entries: &[lut_entry, curves_entry, uniform_entry(2, 48, wgpu::ShaderStages::FRAGMENT, false)],
         });
+        let stroke = StrokeGpu::new(device, queue, exact_dabs);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pc_canvas"),
-            bind_group_layouts: &[Some(&view_bgl), Some(&tile_bgl), Some(&lut_bgl)],
+            bind_group_layouts: &[Some(&view_bgl), Some(&tile_bgl), Some(&lut_bgl), Some(&stroke.bgl)],
             immediate_size: 0,
         });
         // Premultiplied "over", with egui's alpha rule (keeps a transparent window's alpha sane).
@@ -348,6 +352,7 @@ impl Resources {
             view_bgl,
             tile_bgl,
             tile_pipeline,
+            stroke,
             proj_pipeline,
             sampler,
             mip_bgl,

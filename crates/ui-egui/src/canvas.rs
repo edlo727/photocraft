@@ -43,6 +43,7 @@ mod guide_snap_distance_tests;
 pub mod layer_pick_ui;
 pub mod move_ui;
 mod navigator;
+pub(crate) mod large_brush;
 pub mod outline;
 pub mod paint_mouse;
 mod paint_thread;
@@ -193,6 +194,8 @@ pub fn canvas_view(
     // A projection stroke written in the background lands once it is done (or once the projection is off).
     if primary {
         crate::live_projection::finish_commit(app, false);
+        // Large Brush Mode strokes land as their writes finish; overlays never outlive their stroke.
+        large_brush::sweep(app, &ctx);
     }
     // The primary canvas keeps its view in `app.ui.views`: the pass starts from the stored view and stores the one it
     // ends with, unless something stored another view while the pass ran (a tool's commit that moved it), which then

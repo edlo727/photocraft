@@ -314,6 +314,11 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     {
         damage = Some(crate::adjust_preview::live_switch_damage(app, raw_key, r, visible));
     }
+    // Large Brush Mode strokes painted into their layers (PhotoCraft VFX): where their new dabs land.
+    let live_damage = super::large_brush::take_live_damage(app, id);
+    if let Some(r) = live_damage {
+        damage = damage.map(|d| d.union(&r));
+    }
     let preview_key = raw_key ^ display_key;
     // The Navigator may draw this texture while it holds the plain document or a drag preview
     // that updates the full texture (not an adjustment preview composited only where the view is).
@@ -341,6 +346,15 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
         crate::render_path::layer_fit(app, fit);
     }
     if present && current {
+        // A Large Brush Mode stroke painted into its layer: recomposite where it drew.
+        if let Some(r) = live_damage {
+            let r = gpu.refresh_with(id.0, &doc, Some(r), display.as_deref(), false);
+            app.perf.record_refresh(&r);
+            if !r.kind.starts_with("gpu") {
+                // The compositor can't draw it: lay the strokes over the canvas instead.
+                gpu.stroke_to_overlay(id.0);
+            }
+        }
         // An adjustment preview composited where the view was: catch up where it moved to.
         if let Some(r) = crate::adjust_preview::uncovered(app, id, raw_key, visible) {
             let r = gpu.refresh(id.0, &doc, Some(r), display.as_deref());
@@ -354,6 +368,7 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
         // Use the normal refresh path so CPU fallback and pending redraws stay synchronized.
         damage = crate::blend_preview::uncovered(app, id, revision, raw_key, blend_visible);
         if damage.is_none() {
+            super::large_brush::committed_shown(app, id);
             return true;
         }
     }
@@ -373,7 +388,14 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     let budget_start = crate::gpu_canvas::now_ms();
     gpu_budget(app, &gpu, idx, partial, visible);
     app.perf.stage.damage_ms += crate::gpu_canvas::now_ms() - budget_start;
-    let defer = crate::background_redraw::enabled(app);
+    // A Large Brush Mode stroke just committed is drawn now, not in background blocks: its
+    // overlay goes in this frame, so the stroke doesn't blink out while the blocks come in.
+    // Nor while strokes are painted into layers: the CPU's background blocks don't hold them.
+    let committing = super::large_brush::committing(app, id);
+    let defer = crate::background_redraw::enabled(app) && !committing && !gpu.stroke_showing();
+    if committing {
+        super::large_brush::end_landed_in_layer(app, &gpu, id);
+    }
     let r = gpu.refresh_with(id.0, &doc, if partial { damage } else { None }, display.as_deref(), defer);
     app.perf.gpu_layer_fit = gpu.layer_fit();
     if r.kind == "lost" || r.kind == crate::gpu_canvas::REFRESH_OVER_BUDGET {
@@ -409,11 +431,36 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     if r.kind.starts_with("gpu") {
         app.perf.gpu_uploads = r.uploads;
     }
+    if committing {
+        super::large_brush::committed_shown(app, id);
+    }
     let Some(cache) = app.canvases.get_mut(&(id, GPU_OUTPUT)) else { return true };
     cache.revision = revision;
     cache.preview_key = preview_key;
     cache.on_gpu = true;
     true
+}
+
+/// Recomposite, now, where Large Brush Mode strokes painted into their layers of the active
+/// document drew new dabs: the canvas texture then holds them before this frame is drawn, as
+/// the overlay did (waiting for the next frame's refresh put the stroke a frame behind the pen).
+pub(crate) fn refresh_live_now(app: &mut PhotocraftApp) {
+    let Some(gpu) = app.gpu.clone() else { return };
+    let Some(idx) = app.session.active_index() else { return };
+    let Some((id, revision)) = app.session.documents().get(idx).map(|st| (st.doc.id, st.revision)) else { return };
+    // Only over a canvas that is current: otherwise the frame's own refresh takes the damage.
+    let current = app.canvases.get(&(id, GPU_OUTPUT)).is_some_and(|c| c.on_gpu && c.revision == revision);
+    if !current {
+        return;
+    }
+    let Some(r) = super::large_brush::take_live_damage(app, id) else { return };
+    let (doc, _) = super::display::display_doc(app, idx);
+    let (display, _) = canvas_display(app, &doc, None);
+    let refresh = gpu.refresh_with(id.0, &doc, Some(r), display.as_deref(), false);
+    app.perf.record_refresh(&refresh);
+    if !refresh.kind.starts_with("gpu") {
+        gpu.stroke_to_overlay(id.0);
+    }
 }
 
 /// Point the wgpu compositor at what the view shows, and size its memory budget from GPU Memory,

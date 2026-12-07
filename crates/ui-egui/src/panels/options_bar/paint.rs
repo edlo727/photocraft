@@ -371,6 +371,9 @@ pub(super) fn members(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) ->
     if matches!(tool, Tool::Brush | Tool::Pencil) {
         hdr_intensity(app, ui);
     }
+    if tool == Tool::Brush {
+        large_brush_mode(app, ui);
+    }
     true
 }
 
@@ -420,6 +423,14 @@ fn speed_taper(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         sd.size.control = Control::Off;
     }
     crate::brush_panel::commit_keyed(app, &before, &after, None);
+}
+
+/// Brush › Large Brush Mode (PhotoCraft VFX 0.7, `canvas::large_brush`).
+fn large_brush_mode(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    ui.separator();
+    ui.checkbox(&mut app.ui.tool_options.large_brush_mode, tl!("Large Brush Mode")).on_hover_text(tl!(
+        "For very large brushes on big 32-bit files. The stroke is previewed on the GPU while you paint and written at full precision when you lift the pen (a short pause on big strokes). Round brushes in Normal mode on a layer's pixels, without a selection; other strokes paint as usual."
+    ));
 }
 
 /// The paint members' view: `PaintBar` and the symmetry menu.
