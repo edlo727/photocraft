@@ -86,7 +86,7 @@ pub(crate) fn bucket_setup(s: &Session, p: &Value) -> Result<Option<BucketSetup>
         opacity: opacity(p, "paint.bucket")?,
         all: b(p, "sampleAllLayers", false) && crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels,
         inks: s.tools.picked_cmyk([c[0], c[1], c[2]]).filter(|_| c[3] >= 1.0),
-        mode: fill_mode(p)?,
+        mode: fill_mode(p, "paint.bucket", true)?,
     }))
 }
 /// The reference's alert for a Paint Bucket click in a Bitmap document (#12536).
