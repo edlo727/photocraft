@@ -364,7 +364,62 @@ pub(super) fn members(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) ->
             PaintEvent::Symmetry(command) => crate::symmetry_ui::pick(app, ui.ctx(), command),
         }
     }
+    // PhotoCraft VFX 0.7 controls.
+    if tool == Tool::Brush {
+        speed_taper(app, ui);
+    }
+    if matches!(tool, Tool::Brush | Tool::Pencil) {
+        hdr_intensity(app, ui);
+    }
     true
+}
+
+/// Intensity (stops) of the paint colour on a 32-bit document: HDR paint above 1.0, shown only
+/// there (other depths can't hold it). PhotoCraft VFX 0.7.
+fn hdr_intensity(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let hdr = app.session.active().is_some_and(|st| st.doc.depth == photocraft_color::SampleType::F32);
+    if !hdr {
+        return;
+    }
+    ui.separator();
+    ui.label(tl!("Intensity"));
+    let ev = &mut app.ui.tool_options.hdr_intensity;
+    ui.add(egui::DragValue::new(ev).range(-10.0..=10.0).speed(0.05).fixed_decimals(2).suffix(" EV")).on_hover_text(tl!(
+        "HDR paint on a 32-bit document: the foreground colour times 2 to this power (stops). +1 doubles it, +3 is 8×: values above 1.0 for glows, emissive passes and light. 0 paints the colour as picked."
+    ));
+    if *ev != 0.0 && ui.small_button(tl!("0")).on_hover_text(tl!("Back to 0 EV")).clicked() {
+        *ev = 0.0;
+    }
+}
+
+/// Speed Taper: a shortcut for Shape Dynamics › Size › Control: Pen Speed (a quick stroke thins
+/// out towards the Minimum Diameter, as MyPaint and Krita brushes can). Its response curve in
+/// Brush Settings shapes it. PhotoCraft VFX 0.7; one brush edit (one history step) per toggle.
+fn speed_taper(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    use photocraft_paint::brush::Control;
+    let before = (*app.session.tools.brush).clone();
+    let sd = &before.shape_dynamics;
+    let mut on = sd.enabled && sd.size.control == Control::PenSpeed;
+    let was = on;
+    ui.checkbox(&mut on, tl!("Speed Taper")).on_hover_text(tl!(
+        "Quick strokes get thinner, slow ones stay full size, like a flick of an ink brush. Sets Shape Dynamics › Size › Control to Pen Speed; Minimum Diameter sets how thin, and its response curve in Brush Settings how quickly."
+    ));
+    if on == was {
+        return;
+    }
+    let mut after = before.clone();
+    let sd = &mut after.shape_dynamics;
+    if on {
+        sd.enabled = true;
+        sd.size.control = Control::PenSpeed;
+        // A fast flick would vanish at a 0 % minimum.
+        if sd.size.minimum <= 0.0 {
+            sd.size.minimum = 0.25;
+        }
+    } else {
+        sd.size.control = Control::Off;
+    }
+    crate::brush_panel::commit_keyed(app, &before, &after, None);
 }
 
 /// The paint members' view: `PaintBar` and the symmetry menu.

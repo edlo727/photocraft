@@ -439,6 +439,11 @@ pub(super) fn stroke_params(app: &PhotocraftApp, d: &PaintStroke, points: &[Vec<
             p["autoEraseBackground"] = json!(background);
         }
     }
+    // HDR paint (32-bit documents only; the engine ignores it on others). PhotoCraft VFX 0.7.
+    let ev = app.ui.tool_options.hdr_intensity;
+    if matches!(tool, Tool::Brush | Tool::Pencil) && ev.is_finite() && ev != 0.0 {
+        p["intensity"] = json!(ev);
+    }
     // Block mode: the engine sizes the square from the stroke's zoom (16 / zoom px, #2770).
     if crate::eraser_ui::block_mode(app, tool) {
         p["block"] = json!(true);

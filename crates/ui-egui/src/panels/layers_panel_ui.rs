@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 use crate::PhotocraftApp;
 
 const OPTIONS_PREF: &str = "ui.layersPanelOptions";
+/// The Layers panel's "Nuke blend modes" switch (PhotoCraft VFX 0.7), saved beside its options.
+const NUKE_MODES_PREF: &str = "ui.layersPanelNukeBlendModes";
 const CLIP_PREF: &str = "interface.clipThumbnailsToLayerBounds";
 const LOCK_LAYERS: &str = "layer.lockLayers";
 const DUPLICATE: &str = "layer.duplicate";
@@ -95,6 +97,8 @@ pub fn persist_options(app: &mut PhotocraftApp) {
 
 /// Restore independently from a saved workspace. Older preferences retain the defaults.
 pub fn restore_options(app: &mut PhotocraftApp) {
+    let nuke = app.session.prefs().dialogs.get(NUKE_MODES_PREF).and_then(Value::as_bool).unwrap_or(false);
+    photocraft_color::blend::set_nuke_modes_in_menus(nuke);
     let saved = app.session.prefs().dialogs.get(OPTIONS_PREF).map(settings_of);
     if let Some(settings) = saved {
         app.ui.layers_settings = settings;
@@ -502,5 +506,16 @@ mod tests {
             crate::menus::invoke(&mut app, &app_ctx, command, json!({})).unwrap();
             assert!(app.dialog_open(), "{command} opens the New Group dialog");
         }
+    }
+}
+
+/// The Layers panel's "Nuke blend modes" switch (PhotoCraft VFX 0.7): blend menus list the Nuke
+/// Merge operations after Photoshop's modes. Layers keep their mode either way. Saved at once.
+pub fn set_nuke_blend_modes(app: &mut PhotocraftApp, on: bool) {
+    photocraft_color::blend::set_nuke_modes_in_menus(on);
+    if app.session.prefs().dialogs.get(NUKE_MODES_PREF).and_then(Value::as_bool) != Some(on) {
+        app.session.prefs.edit(|p| {
+            p.dialogs.insert(NUKE_MODES_PREF.into(), json!(on));
+        });
     }
 }
