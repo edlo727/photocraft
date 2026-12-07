@@ -108,7 +108,7 @@ pub(crate) fn gradient(s: &mut Session, params: &Value, vp: &ViewProjection, fro
             sg.t([cl * so, sl, cl * co])
         };
         let (surf, lock) = crate::channel_cmds::target_surface(doc, *active, params)?;
-        photocraft_algo::paint::paint_gradient_by(surf, area, t_at, &g.stops, g.reverse, g.opacity, g.blend, g.dither, sel.as_ref(), lock);
+        photocraft_algo::paint::paint_gradient_by(surf, area, t_at, &g.stops, g.reverse, g.opacity, g.mode, g.dither, sel.as_ref(), lock);
         Ok(area)
     })
 }
@@ -124,7 +124,7 @@ pub(crate) fn gradient_view(s: &mut Session, params: &Value, vp: &ViewProjection
         let area = sel.as_ref().map(|m| m.content_bounds()).filter(|r| !r.is_empty()).unwrap_or_else(|| doc.bounds()).intersect(&doc.bounds());
         let t_at = |x: i32, y: i32| sg.t(vp.view_to_dir(f64::from(x) + 0.5, f64::from(y) + 0.5));
         let (surf, lock) = crate::channel_cmds::target_surface(doc, *active, params)?;
-        photocraft_algo::paint::paint_gradient_by(surf, area, t_at, &g.stops, g.reverse, g.opacity, g.blend, g.dither, sel.as_ref(), lock);
+        photocraft_algo::paint::paint_gradient_by(surf, area, t_at, &g.stops, g.reverse, g.opacity, g.mode, g.dither, sel.as_ref(), lock);
         Ok(())
     })
 }

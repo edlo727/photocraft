@@ -10,6 +10,8 @@ target/
 /book/output
 /craft-fonts
 /vcpkg_installed
+/result
+/result-*
 *.log
 __pycache__/
 

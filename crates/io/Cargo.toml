@@ -22,6 +22,8 @@ pdf-editable = ["dep:kurbo"]
 
 [dependencies]
 exr = "1.74"
+# Photoshop image-resource Pascal names use MacRoman; retaining them must not pass through UTF-8.
+encoding_rs = { workspace = true }
 photocraft-geom = { workspace = true }
 photocraft-color = { workspace = true }
 craft-cms = { workspace = true }
