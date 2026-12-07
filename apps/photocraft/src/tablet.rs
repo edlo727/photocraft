@@ -92,6 +92,24 @@ pub fn right_button_service() -> Option<photocraft_ui_egui::RightButtonDownFn> {
     None
 }
 
+/// The pen's barrel button (Windows, from PhotoCraft VFX 0.7): counts its presses for the projection view, wakes the UI
+/// when it changes (a press with the pen held still sends no event winit passes on), and tells the runtime's pen
+/// source, which makes a tip pressed with the button held the secondary button: a side-button tap is a right-click.
+#[cfg(target_os = "windows")]
+pub fn barrel_presses_service(ctx: &eframe::egui::Context, feed: &StylusFeed) -> Option<photocraft_ui_egui::BarrelPressesFn> {
+    let (ctx, feed) = (ctx.clone(), feed.clone());
+    photocraft_tablet::windows::set_waker(move || {
+        feed.set_barrel(photocraft_tablet::windows::is_barrel_button_down());
+        ctx.request_repaint();
+    });
+    Some(Box::new(photocraft_tablet::windows::barrel_presses))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn barrel_presses_service(_ctx: &eframe::egui::Context, _feed: &StylusFeed) -> Option<photocraft_ui_egui::BarrelPressesFn> {
+    None
+}
+
 /// Which end of the pen is in use (Windows): flipping the pen to its eraser end selects the
 /// Eraser (#2285). Elsewhere the end arrives with the samples in the stylus feed.
 #[cfg(target_os = "windows")]

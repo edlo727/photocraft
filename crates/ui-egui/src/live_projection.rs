@@ -316,6 +316,38 @@ mod resize_gesture {
     }
 }
 
+/// A pen's side (barrel) button is a right-click too (PhotoCraft VFX 0.7's `paint_mouse::barrel_clicks`). Windows
+/// doesn't send it as one: winit turns the pen into touches, so egui never sees a secondary button. The tablet hook
+/// counts the barrel presses (one let go before the next frame included) and wakes the UI on each, so a press with
+/// the pen hovering still opens the picker. A tip tap with the button held is read from the press frame. Returns
+/// (a press while hovering, a tip click with it held, the press under way began with it held).
+fn barrel_clicks(app: &PhotocraftApp, response: &egui::Response, physical_right: bool) -> (bool, bool, bool) {
+    let presses = app.services.barrel_presses.as_ref().map(|f| f());
+    let seen_id = egui::Id::unique("pc_projection_barrel_presses_seen");
+    let seen = response.ctx.data(|d| d.get_temp::<u32>(seen_id));
+    if let Some(n) = presses {
+        response.ctx.data_mut(|d| d.insert_temp(seen_id, n));
+    }
+    let barrel_id = egui::Id::unique("pc_projection_barrel_was_down");
+    let barrel_was = response.ctx.data(|d| d.get_temp::<bool>(barrel_id)).unwrap_or(false);
+    response.ctx.data_mut(|d| d.insert_temp(barrel_id, physical_right));
+    let barrel_edge = match (presses, seen) {
+        (Some(n), Some(s)) => n != s,
+        (Some(_), None) => false,
+        (None, _) => physical_right && !barrel_was,
+    };
+    let at_press_id = egui::Id::unique("pc_projection_barrel_at_press");
+    if response.ctx.input(|i| i.pointer.primary_pressed()) {
+        response.ctx.data_mut(|d| d.insert_temp(at_press_id, physical_right));
+    }
+    let barrel_at_press = response.ctx.data(|d| d.get_temp::<bool>(at_press_id)).unwrap_or(false);
+    // Windows Ink reports a side-button press with the pen hovering as a contact (pointer down with the second
+    // button), so egui sees the tip go down too: the press itself is the click.
+    let barrel_hover_press = barrel_edge && response.hovered() && app.projection_live.is_none();
+    let barrel_tip_click = response.clicked() && (physical_right || barrel_at_press);
+    (barrel_hover_press, barrel_tip_click, barrel_at_press)
+}
+
 /// Run `f` with the brush Size scaled by `k` (restored after).
 fn with_brush_scale<R>(app: &mut PhotocraftApp, k: f32, f: impl FnOnce(&mut PhotocraftApp) -> R) -> R {
     if k == 1.0 {
@@ -767,9 +799,9 @@ fn tools(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &View
     let leveling = crate::live_projection_level::holds(ctx, idx);
     crate::live_projection_level::canvas(ctx, response, painter, rect, ppp, idx, vp);
     let transforming = leveling || crate::live_projection_xform::transform(app, ctx, response, painter, rect, ppp, idx);
-    // A pen's side button: 0.24 has no tablet hook for it (`paint_mouse::canvas_buttons` reads egui's buttons), so
-    // only egui's secondary button counts here.
-    let physical_right = false;
+    // A pen's side button: Windows reports it as no right button (winit makes the pen touches),
+    // so it is read from the tablet hook (`Services::right_button_down`, PhotoCraft VFX 0.7).
+    let physical_right = app.services.right_button_down.as_ref().is_some_and(|f| f());
     let resizing = !transforming && !looking && brush_resize(app, ctx, response, painter, tool, brush_scale / ppp, physical_right);
     if transforming || resizing {
     } else if paints && cloning && alt {
@@ -856,16 +888,18 @@ fn paint(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &View
     let (ctx, response, painter, rect, ppp, idx) = (&f.ctx, &f.response, &f.painter, f.rect, f.ppp, f.idx);
     let pressure = f64::from(app.stylus.pressure());
     let alt = ctx.input(|i| i.modifiers.alt);
-    // Right-click: the Brush Preset picker, as on the flat canvas (Alt with it resizes). The pen's side button
-    // (the 0.7 barrel-press service) isn't wired in this build: `physical_right` is false.
-    let _ = physical_right;
-    if response.secondary_clicked()
+    // Right-click, or the pen's side button: the Brush Preset picker, as on the flat canvas
+    // (Alt with either resizes). A press made with the side button never paints.
+    let (barrel_hover_press, barrel_tip_click, barrel_contact) = barrel_clicks(app, response, physical_right);
+    let barrel_click = (barrel_hover_press || (barrel_tip_click && app.ui.brush_picker.is_none())) && !alt;
+    if (response.secondary_clicked() || barrel_click)
         && !alt
         && let Some(p) = response.interact_pointer_pos().or_else(|| response.hover_pos())
     {
         crate::brush_picker::open(app, [p.x, p.y]);
     }
     if response.drag_started_by(PointerButton::Primary)
+        && !barrel_contact
         && let Some(p) = response.interact_pointer_pos()
     {
         let [x, y] = f.to_view(p);
@@ -882,6 +916,8 @@ fn paint(app: &mut PhotocraftApp, f: &Frame, cam: &mut ProjectionView, vp: &View
     let finished: Option<Live> = if response.drag_stopped_by(PointerButton::Primary) {
         app.projection_live.take().filter(|l| l.doc == idx)
     } else if response.clicked()
+        && !barrel_tip_click
+        && !barrel_contact
         && let Some(p) = response.interact_pointer_pos()
     {
         let [x, y] = f.to_view(p);

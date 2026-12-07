@@ -508,6 +508,10 @@ pub type RightButtonDownFn = Box<dyn Fn() -> bool + Send + Sync>;
 /// Which end of the pen is in use, `Some(true)` = eraser, `None` = no pen ([`Services::pen_end`]).
 pub type PenEndFn = Box<dyn Fn() -> Option<bool> + Send + Sync>;
 
+/// The pen's barrel (side) button presses so far (Windows' tablet hook): a change since the last read is a press, one
+/// let go before the frame included ([`Services::barrel_presses`]).
+pub type BarrelPressesFn = Box<dyn Fn() -> u32 + Send + Sync>;
+
 /// Runs once when the app leaves ([`Services::at_exit`]).
 pub type AtExitFn = Box<dyn FnOnce()>;
 
@@ -666,6 +670,9 @@ pub struct Services {
     /// Which end of the pen is in use, where the platform reports it outside the stylus feed
     /// (Windows: the feed carries no pen samples there). Read for the eraser-end tool switch.
     pub pen_end: Option<PenEndFn>,
+    /// The pen's barrel button presses so far (Windows), so a side-button press with the pen hovering still opens the
+    /// Brush Preset picker in the projection view (PhotoCraft VFX 0.7's barrel-press service).
+    pub barrel_presses: Option<BarrelPressesFn>,
     /// WinTab packet poll (Windows with Windows Ink disabled; see `photocraft_tablet::wintab`).
     pub tablet_poll: Option<TabletPollFn>,
     /// The persistent brush preset store, loading in the background (desktop; see

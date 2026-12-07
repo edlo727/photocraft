@@ -111,6 +111,13 @@ impl StylusFeed {
         self.0.clone()
     }
 
+    /// Whether the pen's barrel (side) button is down: a tip pressed while it is held is the secondary button until it
+    /// lifts (the runtime's pen source remaps it), so a side-button tap is a right-click on the canvas (Windows' hook
+    /// reports the button outside the pointer events).
+    pub fn set_barrel(&self, down: bool) {
+        self.0.set_barrel(down);
+    }
+
     /// Queues one reading in order; `None` = the pen left the tablet (a mouse).
     pub fn set(&self, s: Option<PenSample>) {
         self.0.set(s.map(|s| s.sanitized().pointer()));
