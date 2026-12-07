@@ -190,6 +190,7 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
     (&["Image", "Mode"], "32 Bits/Channel", None, "image.mode.bits32"),
     (&["Image", "Mode"], "---", None, "---"),
     (&["Image", "Mode"], "Color Table…", None, "image.mode.colorTable"),
+    (&["Image"], "Input Colour Space…", None, "image.inputColorSpace"),
     (&["Image"], "---", None, "---"),
     (&["Image", "Adjustments"], "Brightness/Contrast…", None, "image.adjustments.brightnessContrast"),
     (&["Image", "Adjustments"], "Levels…", Some("Cmd+L"), "image.adjustments.levels"),

@@ -35,6 +35,7 @@ pub(crate) fn viewer_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, height: f32
                         let _ = p;
                         app.pick_file_bytes_filtered(LUT_EXTENSIONS, |app, name, _bytes| app.run("view.ocioViewer", json!({"lut": name})))
                     }
+                    Some((crate::input_space_ui::COMMAND, _)) => crate::input_space_ui::open(app).map(|_| Value::Null),
                     Some((id, p)) => app.run(id, p),
                     None => Ok(Value::Null),
                 };
@@ -86,6 +87,17 @@ fn controls(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> Option<(&'static str,
                         }
                     }
                 });
+                // The input colour space describes the image, so it is Image › Input Colour Space…;
+                // a tag shows it here while it isn't automatic, and opens the dialog.
+                let tag = crate::input_space_ui::tag(&v.input);
+                if !tag.is_empty()
+                    && ui
+                        .add(egui::Label::new(small(&tag).color(ui.visuals().hyperlink_color)).sense(egui::Sense::click()))
+                        .on_hover_text(tl!("Image › Input Colour Space… (click to change)"))
+                        .clicked()
+                {
+                    run = Some((crate::input_space_ui::COMMAND, Value::Null));
+                }
                 if !cfg.looks().is_empty() {
                     ui.label(small(tl!("Look")));
                     let none = tl!("No Look");

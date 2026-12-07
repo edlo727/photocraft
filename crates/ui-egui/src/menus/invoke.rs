@@ -494,6 +494,10 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
     if let Some(result) = invoke_view_command(app, ctx, id, &params) {
         return result;
     }
+    // PhotoCraft VFX: Image › Input Colour Space… opens its dialog; explicit params run the engine directly.
+    if id == crate::input_space_ui::COMMAND && params.as_object().is_none_or(|o| o.is_empty()) {
+        return crate::input_space_ui::open(app).map(dialog_reply);
+    }
     match id {
         "edit.search" => {
             app.ui.palette.open = !app.ui.palette.open;

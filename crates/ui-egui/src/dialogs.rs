@@ -139,6 +139,7 @@ pub(crate) mod params {
         ParamFamily { check: Some(count_group_name_ui::check), ..ParamFamily::new(count_group_name_ui::owns, count_group_name_ui::run) },
         ParamFamily { check: Some(duplicate_layer_ui::check), ..ParamFamily::new(duplicate_layer_ui::owns, duplicate_layer_ui::run) },
         ParamFamily::new(snapshot_dialog::owns, snapshot_dialog::run),
+        ParamFamily { check: Some(super::input_space_ui::check), ..ParamFamily::new(super::input_space_ui::owns, super::input_space_ui::run) },
         ParamFamily::new(raw_options_ui::owns, raw_options_ui::run),
         ParamFamily::new(history_options_ui::owns, history_options_ui::run),
         ParamFamily::new(brush_preset_dialog::owns, brush_preset_dialog::run),
@@ -881,6 +882,8 @@ pub mod color_table_ui;
 pub(crate) mod conditional_mode_change_dialog;
 pub(crate) mod contact_sheet_ui;
 pub mod count_group_name_ui;
+// PhotoCraft VFX: Image › Input Colour Space… (the OCIO viewer's input).
+pub mod input_space_ui;
 pub mod credits;
 pub mod dds_options_ui;
 mod define_name;
