@@ -211,6 +211,9 @@ pub mod live_projection_xform;
 pub use input::nudge_bundle;
 use input::opacity_keys;
 pub use input::shortcut_dispatch;
+pub mod spherical_panel;
+pub(crate) mod spherical_coverage;
+pub(crate) mod spherical_widgets;
 pub use input::shortcuts;
 pub use input::spring_tools;
 pub use input::stylus;
@@ -370,6 +373,11 @@ pub struct PhotocraftApp {
     /// being drawn and its preview, a selection shape and the projected marching ants, a Move drag
     /// or Free Transform, and the view last drawn: (document, width, height) in device px.
     pub(crate) projection_live: Option<live_projection::Live>,
+    /// A released projection stroke being written on a worker thread (live_projection_commit.rs).
+    pub(crate) projection_commit: Option<live_projection::PendingCommit>,
+    /// Window › Spherical › Camera Coverage Map: the imported shot camera and its settings.
+    pub(crate) spherical_coverage: spherical_coverage::CoverageUi,
+    /// A selection shape being drawn in a projection view, and the projected marching ants.
     pub(crate) projection_select: Option<live_projection_select::SelDrag>,
     pub(crate) projection_ants: Option<live_projection_select::Ants>,
     pub(crate) projection_xform: Option<live_projection_xform::Xform>,

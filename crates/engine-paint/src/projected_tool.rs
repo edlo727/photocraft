@@ -18,8 +18,8 @@ use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
-use crate::brush_cmds::projected::{PreviewOverlay, overlay, to_view, write_back};
-use crate::equirect::{Camera, ViewProjection, rot_from_slice};
+use crate::brush_cmds::projected::{PreviewOverlay, overlay_toned, to_view, write_back};
+use crate::equirect::{ViewProjection, rot_from_slice};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "paint.projectedTool";
@@ -84,7 +84,7 @@ impl ProjectedTool {
         if !(w >= 1.0 && h >= 1.0 && w <= 16384.0 && h <= 16384.0) {
             return Err(bad("`projection.width` and `height` must be 1..=16384"));
         }
-        let proj = ViewProjection::new(Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) }, w, h);
+        let proj = ViewProjection::from_json(q, w, h);
         let view = Rect::new(0, 0, w as i32, h as i32);
         let st = s.active().ok_or(EngineError::NoDocument)?;
         let layer = st.active_layer;
@@ -98,7 +98,7 @@ impl ProjectedTool {
             None => None,
         };
         let history = cmd == "paint.historyBrush";
-        let src_proj = if history { Some(proj.clone()) } else { rotation.map(|r| proj.rotated(&r)) };
+        let src_proj = if history { Some(proj) } else { rotation.map(|r| proj.rotated(&r)) };
         let history_src = if history { Some(crate::retouch_cmds::history_source(s, layer, &params, &cmd)?) } else { None };
         let source_half = Rect::new(view.x1, 0, 2 * view.x1, view.y1);
         // Real HDR latlongs carry `inf` (the sun) and `NaN` pixels: the healing solves and patch
@@ -217,11 +217,16 @@ impl ProjectedTool {
 
     /// One live preview frame: what the stroke so far changes, as an overlay.
     pub fn preview(&mut self, points: &[[f64; 3]]) -> Option<PreviewOverlay> {
+        self.preview_toned(points, None)
+    }
+
+    /// [`Self::preview`] through the view's 32-bit preview `tone` (exposure stops, gamma).
+    pub fn preview_toned(&mut self, points: &[[f64; 3]], tone: Option<[f32; 2]>) -> Option<PreviewOverlay> {
         let (post, damage) = self.run(points).ok()?;
         if damage.is_empty() {
             return None;
         }
-        overlay(&self.pre, &post, damage)
+        overlay_toned(&self.pre, &post, damage, tone)
     }
 
     /// Whether the tool reads a source half (needs a source rotation).
@@ -266,11 +271,7 @@ pub fn projected_tool(s: &mut Session, p: &Value) -> Result<Value> {
         let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
         let q = p.get("projection").ok_or_else(|| bad("missing `projection`"))?;
         let g = |k: &str, d: f64| q.get(k).and_then(Value::as_f64).unwrap_or(d);
-        let vp = ViewProjection::new(
-            Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) },
-            g("width", 1.0).max(1.0),
-            g("height", 1.0).max(1.0),
-        );
+        let vp = ViewProjection::from_json(q, g("width", 1.0).max(1.0), g("height", 1.0).max(1.0));
         let (a, b) = (points[0], points[points.len() - 1]);
         let dmg = if cmd == "paint.gradient" {
             crate::projected_fill::gradient(s, &params, &vp, [a[0], a[1]], [b[0], b[1]])?
@@ -289,7 +290,7 @@ pub fn projected_tool(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("no points"));
     }
     let (post, damage) = t.run(&points)?;
-    let (layer, params, proj, pre, label) = (t.layer, t.params.clone(), t.proj.clone(), t.pre, t.label);
+    let (layer, params, proj, pre, label) = (t.layer, t.params.clone(), t.proj, t.pre, t.label);
     let dmg = s.edit(label, |doc, _| {
         let (iw, ih) = (doc.size.width as i32, doc.size.height as i32);
         if damage.is_empty() {
@@ -310,7 +311,7 @@ pub fn projected_tool(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::equirect::{IDENTITY, rotation_between};
+    use crate::equirect::{Camera, IDENTITY, rotation_between};
 
     fn doc() -> Session {
         let mut s = Session::new();
@@ -443,6 +444,7 @@ mod tests {
 #[cfg(test)]
 mod fills {
     use super::*;
+    use crate::equirect::Camera;
 
     #[test]
     fn gradient_and_bucket_run_in_the_view_on_f32() {
@@ -472,7 +474,7 @@ mod fills {
 #[cfg(test)]
 mod realistic {
     use super::*;
-    use crate::equirect::rotation_between;
+    use crate::equirect::{Camera, rotation_between};
 
     /// Ed's material, scaled: a 4096×2048 F32 latlong (multi-tile) with a gradient, per-pixel
     /// noise, HDR sky up to ~30 and a dark blemish.

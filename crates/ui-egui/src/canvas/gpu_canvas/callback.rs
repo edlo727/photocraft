@@ -78,15 +78,32 @@ impl CanvasCallback {
         let shift = [exact[0] - origin[0], exact[1] - origin[1]].map(|v| if v.is_finite() { v.clamp(-0.5, 0.5) } else { 0.0 });
         let (mode, lod) = filter_mode(scale);
         let g = style.gamut_color;
-        // Live projection: flag, yaw, pitch (radians), view-plane units per device pixel, and the
-        // view's centre in device pixels (Projection Edition).
+        // Live projection (Projection Edition / PhotoCraft VFX): flag (1 perspective, 2 rotated
+        // latlong), yaw, pitch (radians), view-plane units per device pixel, and the view's centre
+        // in device pixels; a rotated latlong adds its panorama's height and the rotation's columns
+        // with its origin and width (device pixels).
+        let mut lat = [0.0f32; 13];
         let proj = match p.projection {
-            Some([yaw, pitch, fov]) if yaw.is_finite() && pitch.is_finite() && fov.is_finite() => {
+            Some(super::ProjectionParams { latlong: Some((q, [x, y, w, h])), .. })
+                if q.iter().flatten().all(|v| v.is_finite()) && [x, y, w, h].iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0 =>
+            {
+                let c = self.rect.center();
+                let (ox, oy) = ((self.rect.min.x + x) * ppp, (self.rect.min.y + y) * ppp);
+                lat = [h * ppp, q[0][0], q[1][0], q[2][0], ox, q[0][1], q[1][1], q[2][1], oy, q[0][2], q[1][2], q[2][2], w * ppp];
+                [2.0, 0.0, 0.0, 0.0, c.x * ppp, c.y * ppp]
+            }
+            Some(super::ProjectionParams { camera: [yaw, pitch, fov], .. }) if yaw.is_finite() && pitch.is_finite() && fov.is_finite() => {
                 let h = (self.rect.height() * ppp).max(1.0);
                 let c = self.rect.center();
                 [1.0, yaw.to_radians(), pitch.to_radians(), (fov.to_radians() / 2.0).tan() / (h / 2.0), c.x * ppp, c.y * ppp]
             }
             _ => [0.0; 6],
+        };
+        // The perspective view mirrored (a shot camera looked through) and turned about its view
+        // direction (`fs_proj`).
+        let (mirror, roll) = match p.projection {
+            Some(super::ProjectionParams { latlong: None, mirror, roll, .. }) => (if mirror { 1.0 } else { 0.0 }, if roll.is_finite() { roll.to_radians() } else { 0.0 }),
+            _ => (0.0, 0.0),
         };
         let qr = match p.projection_rot {
             Some(q) if q.iter().all(|v| v.is_finite()) => [q[0], q[1], q[2], q[3], 1.0],
@@ -148,6 +165,24 @@ impl CanvasCallback {
             proj[5],
             qr[3],
             qr[4],
+            // l, m, n: the rotated latlong's rotation columns with its origin and width.
+            lat[1],
+            lat[2],
+            lat[3],
+            lat[4],
+            lat[5],
+            lat[6],
+            lat[7],
+            lat[8],
+            lat[9],
+            lat[10],
+            lat[11],
+            lat[12],
+            // o: its panorama height, the perspective view's mirror and roll.
+            lat[0],
+            mirror,
+            roll,
+            0.0,
         ]
     }
 }

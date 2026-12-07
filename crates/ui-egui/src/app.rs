@@ -63,6 +63,8 @@ impl PhotocraftApp {
             thumbnail_cache: std::sync::Arc::new(std::sync::Mutex::new(crate::home_recent_ui::ThumbnailCache::default())),
             canvas_tools: Default::default(),
             projection_live: None,
+            projection_commit: None,
+            spherical_coverage: Default::default(),
             projection_select: None,
             projection_ants: None,
             projection_xform: None,
@@ -351,6 +353,8 @@ impl eframe::App for PhotocraftApp {
             self.framework.test_body = Some(body);
             return;
         }
+        // Window › Spherical's setup kept in the active document (saved in .pcraft).
+        crate::spherical_coverage::sync(self, ui.ctx());
         photocraft_compose::discard_unreadable_pixel_caches();
         if let Err(error) = photocraft_raster::spill::check_integrity() {
             self.ui.status = error;

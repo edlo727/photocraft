@@ -93,6 +93,7 @@ const TABLES: &[Table] = &[
     ("history_select_cmds", crate::history_select_cmds::specs),
     ("proof_sim", crate::proof_sim::specs),
     ("ocio_viewer", crate::ocio_viewer::specs),
+    ("coverage_cmds", crate::coverage_cmds::specs),
     ("presets", crate::presets::specs),
     ("document_preset_cmds", crate::document_preset_cmds::specs),
     ("export_preset_cmds", crate::export_preset_cmds::specs),

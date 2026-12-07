@@ -11,6 +11,10 @@ struct View {
     i: vec4<f32>, // unused, Level Panorama quaternion x, y, z (Projection Edition)
     j: vec4<f32>, // live projection: on (1), yaw, pitch (radians), view-plane units per device px
     k: vec4<f32>, // live projection: view centre x, y (device px), Level Panorama quaternion w, on (1)
+    l: vec4<f32>, // rotated latlong (Window › Spherical): rotation column 0 (shown right → document), panorama origin x (device px)
+    m: vec4<f32>, // rotated latlong: rotation column 1 (up), panorama origin y (device px)
+    n: vec4<f32>, // rotated latlong: rotation column 2 (forward), panorama width (device px)
+    o: vec4<f32>, // rotated latlong: panorama height (device px); perspective mirrored (1), roll (radians), unused
 };
 struct Tile { r: vec4<f32>, core: vec4<f32> }; // x, y, w, h in doc px; drawn x0, y0, x1, y1
 
@@ -197,24 +201,55 @@ fn proj_lod(k: f32, dx: f32, dy: f32, lat: f32, size_doc: vec2<f32>) -> f32 {
     let c = max(cos(lat), 0.0005);
     let along_lat = ang * size_doc.x / (2.0 * PI) / c;
     let near_pole = 1.0 - smoothstep(0.0, 0.035, c);
-    let fp = max(along_lon, mix(along_lon, along_lat * 0.25, near_pole));
+    // At most 4× the vertical footprint (two mip levels): any coarser and a level of a tile
+    // near the pole averages the whole tile, which the pole fans out into visible wedges.
+    let fp = max(along_lon, min(mix(along_lon, along_lat * 0.25, near_pole), along_lon * 4.0));
     return max(log2(max(fp, 1e-6)) - 0.5, 0.0);
 }
 
 @fragment
 fn fs_proj(in: VOut) -> @location(0) vec4<f32> {
     // engine::equirect::ViewProjection::view_to_dir, then dir_to_equirect.
-    let k = view.j.w;
-    let dx = (in.pos.x - view.k.x) * k;
-    let dy = -(in.pos.y - view.k.y) * k;
-    let sy = sin(view.j.y);
-    let cy = cos(view.j.y);
-    let sp = sin(view.j.z);
-    let cp = cos(view.j.z);
-    let f = vec3(cp * sy, sp, cp * cy);
-    let r = vec3(cy, 0.0, -sy);
-    let u = vec3(-sp * sy, cp, -sp * cy);
-    var dir = normalize(f + dx * r + dy * u);
+    let size_doc = view.b.zw;
+    var dir: vec3<f32>;
+    var lod_x = 0.0;
+    if (view.j.x > 1.5) {
+        // A rotated latlong (Window › Spherical): the shown panorama's own direction, turned.
+        let pw = view.n.w;
+        let ph = view.o.x;
+        let e = in.pos.xy - vec2(view.l.w, view.m.w);
+        if (e.y < 0.0 || e.y >= ph || e.x < 0.0 || e.x >= pw) {
+            discard;
+        }
+        let lon0 = (e.x / pw - 0.5) * 2.0 * PI;
+        let lat0 = clamp((0.5 - e.y / ph) * PI, -0.5 * PI, 0.5 * PI);
+        let c0 = cos(lat0);
+        let local = vec3(c0 * sin(lon0), sin(lat0), c0 * cos(lon0));
+        dir = normalize(local.x * view.l.xyz + local.y * view.m.xyz + local.z * view.n.xyz);
+        // Document pixels per device pixel, as on the flat canvas.
+        lod_x = max(log2(max(size_doc.x / pw, 1e-6)) - 0.5, 0.0);
+    } else {
+        let k = view.j.w;
+        // Mirrored (a shot camera looked through, as Nuke's Sphere shows it): right is left.
+        let side = select(1.0, -1.0, view.o.y > 0.5);
+        let dx = (in.pos.x - view.k.x) * k * side;
+        let dy = -(in.pos.y - view.k.y) * k;
+        let sy = sin(view.j.y);
+        let cy = cos(view.j.y);
+        let sp = sin(view.j.z);
+        let cp = cos(view.j.z);
+        let f = vec3(cp * sy, sp, cp * cy);
+        let r = vec3(cy, 0.0, -sy);
+        let u = vec3(-sp * sy, cp, -sp * cy);
+        // Turned about the view direction (a shot camera's roll): ViewProjection::rolled.
+        let rs = sin(view.o.z);
+        let rc = cos(view.o.z);
+        let r2 = r * rc - u * rs;
+        let u2 = u * rc + r * rs;
+        dir = normalize(f + dx * r2 + dy * u2);
+        let lat_p = asin(clamp(dir.y, -1.0, 1.0));
+        lod_x = proj_lod(k, dx, dy, lat_p, size_doc);
+    }
     if (view.k.w > 0.5) {
         // View › Level Panorama preview: look up the latlong along the turned direction.
         let q = view.i.yzw;
@@ -222,9 +257,10 @@ fn fs_proj(in: VOut) -> @location(0) vec4<f32> {
     }
     let lon = atan2(dir.x, dir.z);
     let lat = asin(clamp(dir.y, -1.0, 1.0));
-    let size_doc = view.b.zw;
     var d = vec2((lon / (2.0 * PI) + 0.5) * size_doc.x, (0.5 - lat / PI) * size_doc.y);
-    d.x = d.x - floor(d.x / size_doc.x) * size_doc.x;
+    // Rounding can land the wrap exactly on the width, where no tile is: a one-pixel gap down
+    // the seam.
+    d.x = clamp(d.x - floor(d.x / size_doc.x) * size_doc.x, 0.0, size_doc.x - 0.001);
     d.y = clamp(d.y, 0.0, size_doc.y - 0.001);
     // A viewport page's apron is only sampled; its neighbour draws those pixels.
     if (any(d < tile.core.xy) || any(d >= tile.core.zw)) { discard; }
@@ -233,8 +269,7 @@ fn fs_proj(in: VOut) -> @location(0) vec4<f32> {
     if (any(t < vec2(0.0)) || any(t >= size)) {
         discard;
     }
-    let lod = proj_lod(k, dx, dy, lat, size_doc);
-    let shown = display_col(textureSampleLevel(tex, samp, t / size, lod));
+    let shown = display_col(textureSampleLevel(tex, samp, t / size, lod_x));
     if (shown.a <= 0.0) { discard; }
     return shown;
 }

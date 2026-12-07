@@ -131,12 +131,18 @@ pub fn tool(
 
 /// The view's outline (its four edges through the projection) on the Navigator's latlong
 /// `rect`, as polylines split where they cross the seam.
+#[cfg(test)]
 pub(crate) fn frustum(app: &PhotocraftApp, idx: usize, rect: Rect) -> Vec<Vec<Pos2>> {
     let Some(cam) = app.ui.views.get(idx).and_then(|v| v.projection) else { return Vec::new() };
+    frustum_of(app, idx, rect, &cam)
+}
+
+/// `frustum` for camera `cam` (a change not yet applied to the view) instead of the view's own.
+pub(crate) fn frustum_of(app: &PhotocraftApp, idx: usize, rect: Rect, cam: &ProjectionView) -> Vec<Vec<Pos2>> {
     let c = app.last_canvas_rect;
     let ppp = app.canvas_ppp();
-    let vp = ViewProjection::new(cam.camera(), f64::from(c.width() * ppp), f64::from(c.height() * ppp));
     let (w, h) = doc_size(app, idx);
+    let vp = cam.projection(f64::from(c.width() * ppp), f64::from(c.height() * ppp), [w, h]);
     let n = 64;
     let mut border = Vec::with_capacity(4 * n + 1);
     for i in 0..n {
@@ -164,39 +170,62 @@ pub(crate) fn frustum(app: &PhotocraftApp, idx: usize, rect: Rect) -> Vec<Vec<Po
             lines.push(Vec::new());
         }
         last = Some(u);
-        lines.last_mut().unwrap().push(rect.min + vec2(u as f32 * sx, v as f32 * sy));
+        if let Some(l) = lines.last_mut() {
+            l.push(rect.min + vec2(u as f32 * sx, v as f32 * sy));
+        }
     }
     lines.retain(|l| l.len() > 1);
     lines
 }
 
-/// The Navigator in live projection: draws the frustum; a click or drag turns the view to look
-/// at that point and the wheel changes the field of view. Returns false when the view is flat.
-/// The Navigator (craft `NavigatorPanel`) moved its view to `center` (document pixels) on document `idx`: in live
-/// projection the camera looks at that longitude and latitude instead. Returns false when `idx` is not projected.
-pub(crate) fn navigator_look(app: &mut PhotocraftApp, idx: usize, center: [f64; 2]) -> bool {
+/// The Spherical panel's latlong map of the document in live projection: a click or drag turns
+/// `cam` to look at the point (the rotated latlong: that longitude, and that row at the middle),
+/// the wheel changes its zoom or field of view, and `cam`'s frustum is drawn. The panel applies
+/// `cam` to the view, live or on release. Returns false when the view is flat.
+pub(crate) fn navigator(
+    app: &PhotocraftApp,
+    ui: &egui::Ui,
+    ctx: &egui::Context,
+    resp: &egui::Response,
+    idx: usize,
+    rect: Rect,
+    cam: &mut ProjectionView,
+) -> bool {
     if !crate::live_projection::active(app, idx) {
         return false;
     }
     let (w, h) = doc_size(app, idx);
-    if let Some(cam) = app.ui.views.get_mut(idx).and_then(|v| v.projection.as_mut()) {
-        let (fx, fy) = ((center[0] / w.max(1.0)) as f32, (center[1] / h.max(1.0)) as f32);
+    if (resp.clicked() || resp.dragged())
+        && let Some(pp) = resp.interact_pointer_pos()
+    {
+        let (fx, fy) = ((pp.x - rect.min.x) / rect.width().max(1.0), (pp.y - rect.min.y) / rect.height().max(1.0));
         cam.yaw = (fx.clamp(0.0, 1.0) - 0.5) * 360.0;
-        cam.pitch = (0.5 - fy.clamp(0.0, 1.0)) * 180.0;
+        if cam.latlong {
+            cam.center_v = fy.clamp(0.0, 1.0) * h as f32;
+        } else {
+            cam.pitch = (0.5 - fy.clamp(0.0, 1.0)) * 180.0;
+        }
         cam.clamp();
     }
-    true
-}
-
-/// The live projection view's frustum over the Navigator preview `rect` of document `idx` (nothing when flat).
-pub(crate) fn navigator_frustum(app: &PhotocraftApp, painter: &egui::Painter, idx: usize, rect: Rect) {
-    if !crate::live_projection::active(app, idx) {
-        return;
+    if resp.hovered() {
+        let dy = ctx.input(|i| i.smooth_scroll_delta.y);
+        if dy != 0.0 {
+            let c = app.last_canvas_rect;
+            let ppp = app.canvas_ppp();
+            let fit = (f64::from(c.width() * ppp) / w).min(f64::from(c.height() * ppp) / h);
+            if cam.latlong {
+                cam.zoom_latlong(f64::from((dy * 0.002).exp()), fit);
+            } else {
+                cam.scale_fov((-dy * 0.002).exp());
+            }
+        }
     }
+    let lines = frustum_of(app, idx, rect, cam);
     let red = Stroke::new(1.5, Color32::from_rgb(255, 84, 84));
-    for l in frustum(app, idx, rect) {
-        painter.add(egui::Shape::line(l, red));
+    for l in lines {
+        ui.painter().add(egui::Shape::line(l, red));
     }
+    true
 }
 
 /// Count, Note and Color Sampler markers of the active document, drawn where `to` maps document points (`None`:

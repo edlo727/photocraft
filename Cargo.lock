@@ -6877,6 +6877,7 @@ dependencies = [
  "photocraft-color",
  "photocraft-doc",
  "photocraft-geom",
+ "photocraft-ocio",
  "photocraft-paint",
  "photocraft-raster",
  "photocraft-vector",
@@ -6958,6 +6959,7 @@ dependencies = [
  "photocraft-geom",
  "photocraft-io",
  "photocraft-ipp",
+ "photocraft-ocio",
  "photocraft-ops",
  "photocraft-paint",
  "photocraft-plugins",
@@ -7106,6 +7108,7 @@ dependencies = [
  "craft-xml",
  "crc32fast",
  "encoding_rs",
+ "exr",
  "flate2",
  "kurbo 0.13.1",
  "lopdf",
@@ -7116,6 +7119,7 @@ dependencies = [
  "photocraft-doc",
  "photocraft-format",
  "photocraft-geom",
+ "photocraft-ocio",
  "photocraft-paint",
  "photocraft-raster",
  "photocraft-raw",
@@ -7136,6 +7140,13 @@ name = "photocraft-ipp"
 version = "0.24.2"
 dependencies = [
  "craft-ipp",
+]
+
+[[package]]
+name = "photocraft-ocio"
+version = "0.24.2"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

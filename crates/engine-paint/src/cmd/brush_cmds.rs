@@ -758,12 +758,21 @@ pub trait LiveStrokeExt {
     /// then says `"fromLive": true`); any other command drops the offer. The command still runs
     /// through the normal dispatch, so authorization, the journal and history are unchanged.
     fn offer_live_stroke(&mut self, live: LiveStroke) -> Result<()>;
+
+    /// [`Self::offer_live_stroke`] for a `paint.projectedStroke` written on a worker thread
+    /// ([`ProjectedStrokeJob`]): the command with the same params takes its pixels when the
+    /// document hasn't changed since the job was prepared.
+    fn offer_projected_stroke(&mut self, done: ProjectedCommit);
 }
 
 impl LiveStrokeExt for Session {
     fn offer_live_stroke(&mut self, live: LiveStroke) -> Result<()> {
         self.live_commit = Some(live.into_commit()?);
         Ok(())
+    }
+
+    fn offer_projected_stroke(&mut self, done: ProjectedCommit) {
+        self.live_commit = Some(done.0);
     }
 }
 
@@ -1949,7 +1958,7 @@ mod color_replacement_cmyk_tests;
 #[cfg(test)]
 mod mixer_live_tests;
 pub(crate) mod projected;
-pub use projected::{PreviewOverlay, ProjectedPreview, paint_projected_stroke};
+pub use projected::{PreviewOverlay, ProjectedCommit, ProjectedPreview, ProjectedStrokeJob, paint_projected_stroke};
 
 #[cfg(test)]
 #[path = "color_replacement_history_name_tests.rs"]

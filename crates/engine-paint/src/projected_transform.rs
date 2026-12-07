@@ -22,7 +22,7 @@ use photocraft_raster::Surface;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
-use crate::equirect::{Camera, Rot, ViewProjection, dir_to_equirect, equirect_to_dir, rot, rot_from_slice, view_rect_to_equirect};
+use crate::equirect::{Rot, ViewProjection, dir_to_equirect, equirect_to_dir, rot, rot_from_slice, view_rect_to_equirect};
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -37,7 +37,7 @@ pub fn projection_of(p: &Value, cmd: &str) -> Result<ViewProjection> {
     if !(w >= 1.0 && h >= 1.0 && w <= 16384.0 && h <= 16384.0) {
         return Err(bad(cmd, "`projection.width` and `height` must be 1..=16384"));
     }
-    Ok(ViewProjection::new(Camera { yaw: g("yaw", 0.0), pitch: g("pitch", 0.0), fov: g("fov", 90.0) }, w, h))
+    Ok(ViewProjection::from_json(q, w, h))
 }
 
 /// A row band `[y0, y1)` of a surface, full width, sampled with wrap-around in x.
@@ -364,8 +364,9 @@ pub fn homography(from: [[f64; 2]; 4], to: [[f64; 2]; 4]) -> Option<[f64; 9]> {
         for r in 0..8 {
             if r != c {
                 let f = a[r][c] / a[c][c];
-                for k in c..9 {
-                    a[r][k] -= f * a[c][k];
+                let pivot = a[c];
+                for (v, p) in a[r].iter_mut().zip(&pivot).skip(c) {
+                    *v -= f * p;
                 }
             }
         }
@@ -715,7 +716,7 @@ impl XformPreview {
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
             }
         }
-        (x0 < x1).then(|| [x0 as f64, y0 as f64, x1 as f64, y1 as f64])
+        (x0 < x1).then_some([x0 as f64, y0 as f64, x1 as f64, y1 as f64])
     }
 
     /// Each view pixel: whether its own content is cleared, and the direction it now shows.
@@ -775,7 +776,7 @@ impl XformPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::equirect::rotation_between;
+    use crate::equirect::{Camera, rotation_between};
 
     /// A 2048×1024 F32 latlong: gradient, HDR, an `inf` and a `NaN`, and a red square at
     /// (1000..1040, 500..540).
@@ -989,6 +990,7 @@ pub fn projected_render(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod render_tests {
     use super::*;
+    use crate::equirect::Camera;
 
     #[test]
     fn a_shape_drawn_in_the_view_lands_upright_on_an_f32_latlong() {

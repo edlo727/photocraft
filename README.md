@@ -57,7 +57,7 @@
 - Brush, Clone Stamp, Spot Healing, Lasso and Content-Aware Fill, Gradient, Paint Bucket, Paste, Move, Free Transform, the Pen tools, Type and Shapes all work through the view. Edits are written back to the latlong and wrap across the ±180° seam.
 - Built for big 32-bit EXRs (tested on 20K plates). HDR values are kept.
 
-### Included from PhotoCraft VFX 0.6.1
+### Included from PhotoCraft VFX 0.7.0
 This edition is merged with [metalrahul/photocraft-vfx](https://github.com/metalrahul/photocraft-vfx): 32-bit scene-linear ACEScg, OpenColorIO viewer, Viewer Channel (R/G/B/A/Y), Large Brush Mode for 16K float plates (including brush blend modes), Nuke-matched blend modes, Grade and Curves, and EXR export with a Nuke script. The Windows build has OpenColorIO 2.4.2 built in.
 
 ### Build it yourself

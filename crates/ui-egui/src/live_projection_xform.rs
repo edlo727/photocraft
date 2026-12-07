@@ -52,8 +52,8 @@ enum Handle {
     Rotate,
 }
 
-fn view_json(cam: &ProjectionView, vp: &ViewProjection) -> serde_json::Value {
-    json!({"yaw": cam.yaw, "pitch": cam.pitch, "fov": cam.fov, "width": vp.w, "height": vp.h})
+fn view_json(_cam: &ProjectionView, vp: &ViewProjection) -> serde_json::Value {
+    vp.to_json()
 }
 
 /// The projection and size of view `idx` as last drawn.
@@ -61,7 +61,9 @@ fn current(app: &PhotocraftApp, ctx: &egui::Context, idx: usize) -> Option<(Proj
     let cam = app.ui.views.get(idx)?.projection?;
     let ppp = ctx.pixels_per_point();
     let r = app.last_canvas_rect;
-    Some((cam, ViewProjection::new(cam.camera(), f64::from(r.width() * ppp), f64::from(r.height() * ppp))))
+    let st = app.session.documents().get(idx)?;
+    let doc = [f64::from(st.doc.size.width.max(1)), f64::from(st.doc.size.height.max(1))];
+    Some((cam, cam.projection(f64::from(r.width() * ppp), f64::from(r.height() * ppp), doc)))
 }
 
 /// Edit › Paste and Edit › Free Transform while the active view is in projection.
@@ -202,7 +204,7 @@ pub fn move_tool(
         // Shift: turn about the vertical axis only (a pure longitude shift, which the commit
         // also does fastest on a 20k latlong).
         let nq = if ctx.input(|i| i.modifiers.shift) {
-            let a = (end[0].atan2(end[2]) - start[0].atan2(start[2])) as f64;
+            let a = end[0].atan2(end[2]) - start[0].atan2(start[2]);
             let (sn, cs) = a.sin_cos();
             [[cs, 0.0, sn], [0.0, 1.0, 0.0], [-sn, 0.0, cs]]
         } else {
