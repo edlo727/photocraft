@@ -20,6 +20,10 @@ pub(crate) struct Typing {
     pub(crate) text: String,
     /// The field opened this frame: it takes the keyboard focus.
     fresh: bool,
+    /// The frame this text was last edited in and the text before that frame: a later pass of the
+    /// same frame (0.24's sizing passes discard the first) replays the frame's key events, so it
+    /// starts again from the text before them instead of typing every key twice.
+    frame: Option<(u64, String)>,
 }
 
 /// Whether text is being typed in document `idx`'s projection view (its field is up).
@@ -76,9 +80,15 @@ pub fn tool(
         {
             // A click elsewhere commits the text being typed and starts new text there.
             commit_text(app, ctx, cam, vp, idx);
-            ctx.data_mut(|d| d.insert_temp(typing_id(idx), Typing { at: to_view(p), screen: p, text: String::new(), fresh: true }));
+            ctx.data_mut(|d| d.insert_temp(typing_id(idx), Typing { at: to_view(p), screen: p, text: String::new(), fresh: true, frame: None }));
         }
         let Some(mut t) = ctx.data(|d| d.get_temp::<Typing>(typing_id(idx))) else { return };
+        let frame = ctx.cumulative_frame_nr();
+        match &t.frame {
+            // A replayed pass of this frame: undo what the earlier pass typed from the same events.
+            Some((f, before)) if *f == frame => t.text = before.clone(),
+            _ => t.frame = Some((frame, t.text.clone())),
+        }
         // Read from the raw input too: the key router may have taken ⌘/Ctrl+Enter (Load Path as Selection) or Escape
         // out of egui's input before this view, which runs no tool host, sees them.
         let raw = |key: egui::Key, command: bool| {
