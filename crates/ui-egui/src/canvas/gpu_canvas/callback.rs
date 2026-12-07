@@ -127,9 +127,10 @@ impl CanvasCallback {
             lod,
             shift[0],
             shift[1],
+            // View › Viewer Channel (PhotoCraft VFX), carried in the display mode's high bits (`display::DISPLAY_CHANNEL_SHIFT`).
+            f32::from(p.display >> crate::canvas::display::DISPLAY_CHANNEL_SHIFT),
             0.0,
-            0.0,
-            p.display as f32,
+            f32::from(p.display & ((1 << crate::canvas::display::DISPLAY_CHANNEL_SHIFT) - 1)),
             if out_linear { 1.0 } else { 0.0 },
             0.0,
             0.0,

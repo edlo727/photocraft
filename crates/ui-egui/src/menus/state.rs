@@ -280,6 +280,15 @@ pub(super) fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
         let pv = app.session.color().proof(d.doc.id);
         return Some(if id == "view.proofColors" { pv.enabled } else { pv.gamut_warning });
     }
+    // PhotoCraft VFX: View › OCIO Viewer and View › Viewer Channel, per document.
+    if id == "view.ocioViewer.toggle" {
+        let Some(d) = app.session.active() else { return Some(false) };
+        return Some(app.session.color().ocio_viewer(d.doc.id).enabled);
+    }
+    if let Some(c) = id.strip_prefix("view.viewerChannel.") {
+        let Some(d) = app.session.active() else { return Some(false) };
+        return Some(app.session.color().viewer_channel(d.doc.id).id() == c);
+    }
     if let Some(rest) = id.strip_prefix("window.workspace.") {
         let set = &app.workspaces.set;
         let want = workspace_id(id).or_else(|| set.saved.iter().find(|w| w.id == rest).map(|w| w.id.as_str()))?;
