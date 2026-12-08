@@ -470,7 +470,7 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
     }
     let opacity = l.opacity * l.fill_opacity;
     let preview_doc = crate::distort_ui::without_layer(&st.doc, layer);
-    let image = crate::distort_ui::surface_image(&surface, bounds, 2048);
+    let image = crate::distort_ui::surface_image(&surface, bounds, 2048, &crate::distort_ui::PreviewDisplay::for_doc(app, &st.doc));
     let document = st.doc.id;
     let key = app.ui.alloc_id();
     let mut settings: PinWarpSettings = memory::saved_value(ctx, &SETTINGS_KEY);

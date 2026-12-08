@@ -143,6 +143,8 @@ struct Inputs {
     layer: LayerId,
     canvas: Rect,
     clip: Option<Clip>,
+    /// The canvas's display chain, so a 32-bit document previews the way the canvas shows it (PhotoCraft VFX 0.7).
+    display: crate::distort_ui::PreviewDisplay,
 }
 
 /// The bar's choices that change what the strokes paint on: New Layer and the paste (plane, top-left, width).
@@ -302,7 +304,7 @@ impl Preview {
         }
         let shown = st.work.as_ref().unwrap_or(&st.out);
         let changed = if stale {
-            let image = surface_image(shown, canvas, usize::MAX);
+            let image = surface_image(shown, canvas, usize::MAX, &self.inputs.display);
             match self.picture.get() {
                 Some(picture) => picture.replace(image),
                 None => {
@@ -311,7 +313,7 @@ impl Preview {
             }
             true
         } else if let (false, Some(picture)) = (area.is_empty(), self.picture.get()) {
-            let sub = surface_image(shown, area, usize::MAX);
+            let sub = surface_image(shown, area, usize::MAX, &self.inputs.display);
             let at = [(area.x0 - canvas.x0) as usize, (area.y0 - canvas.y0) as usize];
             picture.edit(pixel_rect(area), move |image| {
                 let width = image.size[0];
@@ -338,18 +340,19 @@ pub(crate) struct PcVanishingSource {
 }
 
 impl PcVanishingSource {
-    fn new(base: Arc<Document>, layer: LayerId, surface: &Surface, canvas: Rect, clip: Option<Clip>) -> Self {
+    fn new(base: Arc<Document>, layer: LayerId, surface: &Surface, canvas: Rect, clip: Option<Clip>, display: crate::distort_ui::PreviewDisplay) -> Self {
         let scene = PcVanishingScene::new(canvas);
-        let paste = clip.as_ref().map(|c| SharedPicture::new(surface_image(&c.surface, c.rect, 1024)));
+        let paste = clip.as_ref().map(|c| SharedPicture::new(surface_image(&c.surface, c.rect, 1024, &display)));
+        let image = SharedPicture::new(surface_image(surface, canvas, usize::MAX, &display));
         let preview = Arc::new(Preview {
-            inputs: Inputs { base, layer, canvas, clip },
+            inputs: Inputs { base, layer, canvas, clip, display },
             scene,
             state: Mutex::new(None),
             latest: Mutex::new(PaintContext::default()),
             picture: OnceLock::new(),
             shown: AtomicBool::new(false),
         });
-        PcVanishingSource { scene, image: SharedPicture::new(surface_image(surface, canvas, usize::MAX)), paste, preview }
+        PcVanishingSource { scene, image, paste, preview }
     }
 
     /// Whether the clipboard holds an image the paste can use.
@@ -536,7 +539,8 @@ pub fn begin(app: &mut PhotocraftApp, _ctx: &egui::Context) -> Result<(), String
         let r = c.surface.content_bounds();
         (!r.is_empty()).then(|| Clip { surface: c.surface.clone(), rect: r })
     });
-    let source = Arc::new(PcVanishingSource::new(base, layer, &surface, canvas, clip));
+    let display = crate::distort_ui::PreviewDisplay::for_doc(app, &base);
+    let source = Arc::new(PcVanishingSource::new(base, layer, &surface, canvas, clip, display));
     let mut settings = VanishingPointSettings::default();
     settings.paste = source.has_paste();
 

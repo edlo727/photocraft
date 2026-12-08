@@ -100,14 +100,16 @@ pub(crate) struct PcWideAngleSource {
     corrected: SharedPicture,
     ready: Arc<AtomicBool>,
     geometry: PcGeometry,
+    /// The canvas's display chain, so a 32-bit document previews the way the canvas shows it (PhotoCraft VFX 0.7).
+    display: crate::distort_ui::PreviewDisplay,
 }
 
 impl PcWideAngleSource {
-    fn new(proxy: Surface, frame: Rect, k: usize, size: (usize, usize), target: Value) -> Self {
+    fn new(proxy: Surface, frame: Rect, k: usize, size: (usize, usize), target: Value, display: crate::distort_ui::PreviewDisplay) -> Self {
         let (pw, ph) = size;
         let picture_size = craft::behavior::PixelSize::new(pw as u32, ph as u32);
         let original = SharedPicture::new(picture_size);
-        original.replace(crate::gallery_ui::image(&proxy, pw, ph), 1, [0, 0]);
+        original.replace(crate::distort_ui::surface_image(&proxy, Rect::new(0, 0, pw as i32, ph as i32), usize::MAX, &display), 1, [0, 0]);
         PcWideAngleSource {
             proxy: Arc::new(proxy),
             target,
@@ -115,6 +117,7 @@ impl PcWideAngleSource {
             corrected: SharedPicture::new(picture_size),
             ready: Arc::new(AtomicBool::new(false)),
             geometry: PcGeometry { frame, scale: 1.0 / k as f64, proxy_rect: Rect::new(0, 0, pw as i32, ph as i32), solved: Arc::default() },
+            display,
         }
     }
 
@@ -129,6 +132,7 @@ impl PcWideAngleSource {
             frame: self.geometry.frame,
             scale: self.geometry.scale,
             pf: self.geometry.proxy_rect,
+            display: self.display.clone(),
         }
     }
 
@@ -171,6 +175,7 @@ struct PreviewState {
     frame: Rect,
     scale: f64,
     pf: Rect,
+    display: crate::distort_ui::PreviewDisplay,
 }
 
 impl PreviewState {
@@ -180,7 +185,8 @@ impl PreviewState {
         let t0 = crate::gpu_canvas::now_ms();
         let reuse = self.solved.lock().ok().and_then(|g| g.as_ref().filter(|s| s.session == *session).map(|s| s.mesh.clone()));
         let (out, mesh) = preview_surface(&self.proxy, &proxy_params(session, self.frame, self.scale), self.pf, &self.target, reuse)?;
-        self.picture.replace(crate::gallery_ui::image(&out, self.pf.width() as usize, self.pf.height() as usize), 1, [0, 0]);
+        let shown = Rect::new(0, 0, self.pf.width() as i32, self.pf.height() as i32);
+        self.picture.replace(crate::distort_ui::surface_image(&out, shown, usize::MAX, &self.display), 1, [0, 0]);
         if let Ok(mut slot) = self.solved.lock() {
             *slot = Some(Solved { session: session.clone(), mesh });
         }
@@ -257,7 +263,8 @@ pub fn open(app: &mut PhotocraftApp, _ctx: &egui::Context) -> Result<(), String>
     let info = st.doc.metadata.exif.as_ref().map(|e| photocraft_algo::exif::read(e));
     let params = photocraft_engine::lens_cmds::wide_params(KEY, &json!({}), info.as_ref()).unwrap_or_default();
     let target = crate::distort_ui::colour_set_target(app);
-    let source = Arc::new(PcWideAngleSource::new(px, frame, k, (pw, ph), target.clone()));
+    let display = crate::distort_ui::PreviewDisplay::for_doc(app, &st.doc);
+    let source = Arc::new(PcWideAngleSource::new(px, frame, k, (pw, ph), target.clone(), display));
     let workspace = WideAngleWorkspace::new(WideAngleOpen::new([w as u32, h as u32], name).session(params));
     let shared: Arc<dyn WideAngleSource> = source.clone();
     let id = app.framework.dialogs.open(HostedWorkspace::new(workspace, shared));
