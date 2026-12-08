@@ -152,7 +152,9 @@ fn preview_and_thumbnails_render() {
 #[test]
 fn native_component_gallery_previews_match_commit_and_capture_the_target() {
     for mode in ["rgb", "cmyk", "lab"] {
-        for depth in [8, 16, 32] {
+        // Not 32-bit: PhotoCraft VFX 0.7 keeps the Filter Gallery off 32-bit documents, where its 0..1 filters
+        // would clip the highlights (`filters::has_filterable_layer_in_range`).
+        for depth in [8, 16] {
             for alpha in [true, false] {
                 let fixture = crate::distort_ui::component_tests::app(mode, depth);
                 let mut app = if alpha { fixture } else { crate::distort_ui::component_tests::without_alpha(fixture) };
