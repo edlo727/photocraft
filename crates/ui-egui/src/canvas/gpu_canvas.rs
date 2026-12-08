@@ -55,7 +55,7 @@ use budget::nvidia_video_memory;
 pub use budget::{
     COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget, canvas_texture_bytes,
     composite_cache_cap, efficient_canvas_budget, efficient_memory_budget, forced_canvas_budget, forced_memory_budget, memory_budget, physical_memory,
-    profile_budgets, video_memory, vram_reserve, vram_share,
+    profile_budgets, profile_key, video_memory, vram_reserve, vram_share,
 };
 #[cfg(test)]
 use budget::{NVIDIA_VENDOR, bounded_output, drm_video_memory, parse_nvidia_smi};
@@ -263,6 +263,8 @@ impl GpuCanvas {
         let vram = video_memory(&info);
         res.stroke.set_card(vram);
         res.canvas_budget.store(canvas_budget(physical_memory(), vram), Ordering::Relaxed);
+        // That is Performance Mode › Balanced's budget before any out-of-memory error.
+        res.profile_canvas_budget = Some(budget::profile_key(photocraft_engine::prefs::PerformanceMode::Balanced, 0));
         let budget = res.canvas_budget.clone();
         let defer_px = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(DEFER_PX));
         let redraw_block = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(crate::canvas::background_redraw::BLOCK));
@@ -580,15 +582,15 @@ impl GpuCanvas {
         CpuReason::Unsupported(e.0)
     }
 
-    /// [`Self::set_canvas_budget`] for Performance Mode: `profile` keys the mode and the out-of-memory errors, and the
-    /// budget is set only when it or `bytes` changed since the last call, so a budget set some other way stays
-    /// until then. PhotoCraft VFX 0.7.
+    /// [`Self::set_canvas_budget`] for Performance Mode: `profile` ([`budget::profile_key`]) keys the mode and the
+    /// out-of-memory errors, and the budget is set only when it changed since the budget was last sized, so a budget
+    /// set some other way stays until then. PhotoCraft VFX 0.7.
     pub fn set_profile_canvas_budget(&self, profile: u32, bytes: u64) {
         let mut r = self.rs.renderer.write();
         if let Some(res) = r.callback_resources.get_mut::<Resources>()
-            && res.profile_canvas_budget != Some((profile, bytes))
+            && res.profile_canvas_budget != Some(profile)
         {
-            res.profile_canvas_budget = Some((profile, bytes));
+            res.profile_canvas_budget = Some(profile);
             res.canvas_budget.store(bytes, Ordering::Relaxed);
         }
     }

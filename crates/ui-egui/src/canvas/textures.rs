@@ -494,7 +494,7 @@ fn gpu_budget(app: &mut PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas, idx: 
 fn budget_allowance(app: &PhotocraftApp) -> (u64, u64, u32) {
     let performance = &app.session.prefs().performance;
     // A key for Performance Mode and the out-of-memory errors so far: a change to either resizes the budget too.
-    let profile = performance.effective_performance_mode() as u32 * 16 + app.gpu_oom_retries.min(15);
+    let profile = crate::gpu_canvas::profile_key(performance.effective_performance_mode(), app.gpu_oom_retries);
     (u64::from(performance.effective_memory_usage_mb()).saturating_mul(1 << 20), u64::from(performance.gpu_memory_mb).saturating_mul(1 << 20), profile)
 }
 

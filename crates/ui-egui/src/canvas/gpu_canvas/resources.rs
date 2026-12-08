@@ -43,9 +43,9 @@ pub(super) struct Resources {
     /// (`GpuCanvas::set_force_gpu`, PhotoCraft VFX 0.7).
     pub(super) force_gpu: bool,
     /// Performance Mode's lower-stack cache cap (`GpuCanvas::set_composite_cache_cap`).
-    /// The canvas texture budget Performance Mode last set, with what it was set for (mode and out-of-memory
-    /// errors): set again only when that changes, so a budget set some other way stays. PhotoCraft VFX 0.7.
-    pub(super) profile_canvas_budget: Option<(u32, u64)>,
+    /// What the canvas texture budget was last sized for ([`super::budget::profile_key`]): Performance Mode sets it
+    /// again only when that changes, so a budget set some other way stays. PhotoCraft VFX 0.7.
+    pub(super) profile_canvas_budget: Option<u32>,
     pub(super) compositor_cache_cap: Option<u64>,
     pub(super) compositor_focus: Option<photocraft_geom::Rect>,
     /// GPU bytes the documents' display textures may take together (see [`canvas_budget`]).

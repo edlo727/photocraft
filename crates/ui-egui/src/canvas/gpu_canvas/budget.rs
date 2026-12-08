@@ -94,6 +94,12 @@ pub fn composite_cache_cap(mode: photocraft_engine::prefs::PerformanceMode) -> u
     }
 }
 
+/// What the budgets of [`profile_budgets`] are keyed by: Performance Mode `mode` and the out-of-memory errors so far.
+/// PhotoCraft VFX 0.7.
+pub fn profile_key(mode: photocraft_engine::prefs::PerformanceMode, oom: u32) -> u32 {
+    mode as u32 * 16 + oom.min(15)
+}
+
 /// The layer budget and the canvas texture budget of Performance Mode `mode`, scaled down after
 /// `oom` out-of-memory errors this session (each takes another quarter off, down to a quarter),
 /// never below [`MIN_GPU_BUDGET`].
