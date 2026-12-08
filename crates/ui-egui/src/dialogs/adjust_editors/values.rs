@@ -325,8 +325,26 @@ pub fn from_params(kind: &str, params: &Value, cx: &ValueCx) -> Result<AdjustVal
             let method = if v.get("method").and_then(Value::as_str) == Some("absolute") { SelectiveMethod::Absolute } else { SelectiveMethod::Relative };
             AdjustValue::SelectiveColor { value: SelectiveColor::new(ranges, method) }
         }
+        "grade" => AdjustValue::Grade {
+            values: super::GRADE_KNOBS.iter().map(|(key, default)| grade_knob(&v, key, *default)).collect(),
+            black_clamp: flag(&v, "blackClamp", true),
+            white_clamp: flag(&v, "whiteClamp", false),
+        },
+        "ocioColorspace" => AdjustValue::OcioColorspace {
+            input: v.get("in").and_then(Value::as_str).unwrap_or("scene_linear role").to_string(),
+            output: v.get("out").and_then(Value::as_str).unwrap_or("scene_linear role").to_string(),
+        },
         other => return Err(format!("no editor for adjustment `{other}`")),
     })
+}
+
+/// A Grade knob as one number: the value, or the mean of a per-channel `[r, g, b]` (the editor shows all channels).
+fn grade_knob(v: &Value, key: &str, default: f64) -> f64 {
+    match v.get(key) {
+        Some(Value::Array(a)) if !a.is_empty() => a.iter().filter_map(Value::as_f64).sum::<f64>() / a.len() as f64,
+        Some(x) => x.as_f64().unwrap_or(default),
+        None => default,
+    }
 }
 
 fn read_levels(v: &Value, entries: &[(ToneChannel, usize)]) -> Vec<Levels> {
@@ -440,6 +458,8 @@ fn kind_name(value: &AdjustValue) -> &'static str {
         AdjustValue::Threshold { .. } => "threshold",
         AdjustValue::GradientMap { .. } => "gradientMap",
         AdjustValue::SelectiveColor { .. } => "selectiveColor",
+        AdjustValue::Grade { .. } => "grade",
+        AdjustValue::OcioColorspace { .. } => "ocioColorspace",
     }
 }
 
@@ -549,6 +569,20 @@ fn write_params(value: &AdjustValue, cx: &ValueCx) -> Value {
             for (key, row) in photocraft_engine::adjust_cmds::RANGES.iter().zip(value.ranges) {
                 out.insert((*key).into(), json!(row));
             }
+        }
+        AdjustValue::Grade { values, black_clamp, white_clamp } => {
+            for ((key, default), x) in super::GRADE_KNOBS.iter().zip(values) {
+                // A per-channel knob the editor shows as its mean stays per channel until that row is edited.
+                if (grade_knob(&cx.base, key, *default) - x).abs() > 1e-9 || !matches!(cx.base.get(*key), Some(Value::Array(_))) {
+                    out.insert((*key).into(), json!(x));
+                }
+            }
+            out.insert("blackClamp".into(), json!(black_clamp));
+            out.insert("whiteClamp".into(), json!(white_clamp));
+        }
+        AdjustValue::OcioColorspace { input, output } => {
+            out.insert("in".into(), json!(input));
+            out.insert("out".into(), json!(output));
         }
     }
     let out = Value::Object(out);

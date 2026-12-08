@@ -743,6 +743,7 @@ fn build_setup(app: &mut PhotocraftApp, kind: &str, target: &ToneTarget, mode: C
         stale: false,
         reported_clipping: Arc::new(Mutex::new(None)),
         curves_current: (kind == "curves").then(|| app.session.presets().curves_preset.clone()).flatten(),
+        ocio_spaces: if kind == "ocioColorspace" { adjust_editors::ocio_spaces(app) } else { Vec::new() },
     }
 }
 

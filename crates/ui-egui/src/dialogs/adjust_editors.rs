@@ -50,7 +50,7 @@ pub(crate) use session::PropertiesAdjust;
 pub use session::{layer_editor, layer_reset};
 
 /// Kinds edited here (Color Lookup has its own editor in `adjust_ui`; Invert has none).
-pub const KINDS: [&str; 14] = [
+pub const KINDS: [&str; 16] = [
     "brightnessContrast",
     "levels",
     "curves",
@@ -65,6 +65,9 @@ pub const KINDS: [&str; 14] = [
     "threshold",
     "gradientMap",
     "selectiveColor",
+    // PhotoCraft VFX: Nuke's Grade and OCIOColorSpace nodes.
+    "grade",
+    "ocioColorspace",
 ];
 
 /// Whether `kind` has an editor here.
@@ -155,6 +158,38 @@ pub enum AdjustValue {
         /// The value.
         value: SelectiveColor,
     },
+    /// PhotoCraft VFX: Nuke's Grade, one value per knob ([`GRADE_KNOBS`]) for all channels, and the two clamps.
+    Grade {
+        /// The knobs, in [`GRADE_KNOBS`] order.
+        values: Vec<f64>,
+        /// Clamp results below 0.
+        black_clamp: bool,
+        /// Clamp results above 1.
+        white_clamp: bool,
+    },
+    /// PhotoCraft VFX: Nuke's OCIOColorSpace, from one colour space (or role) of the OCIO config to another.
+    OcioColorspace {
+        /// The colour space converted from.
+        input: String,
+        /// The colour space converted to.
+        output: String,
+    },
+}
+
+/// Grade's knobs as the engine names them, with their defaults, in the editor's order.
+pub const GRADE_KNOBS: [(&str, f64); 7] =
+    [("blackpoint", 0.0), ("whitepoint", 1.0), ("lift", 0.0), ("gain", 1.0), ("multiply", 1.0), ("offset", 0.0), ("gamma", 1.0)];
+
+/// Grade's slider rows: Nuke's knob names and soft ranges (typed values may go past them).
+fn grade_fields() -> Vec<AdjustField> {
+    let labels = [tl!("Blackpoint"), tl!("Whitepoint"), tl!("Lift"), tl!("Gain"), tl!("Multiply"), tl!("Offset"), tl!("Gamma")];
+    let ranges = [-1.0..=1.0, 0.0..=4.0, -1.0..=1.0, 0.0..=4.0, 0.0..=4.0, -1.0..=1.0, 0.2..=5.0];
+    GRADE_KNOBS
+        .iter()
+        .zip(labels)
+        .zip(ranges)
+        .map(|(((key, default), label), range)| AdjustField::new(key, word(label), range, *default).step(0.001))
+        .collect()
 }
 
 impl Default for AdjustValue {
@@ -249,6 +284,8 @@ pub struct EditorSetup {
     pub reported_clipping: Arc<std::sync::Mutex<Option<LevelsClip>>>,
     /// The curve preset the Curves dialog has selected (#14379); `None` is the Default curve, with no preset to delete.
     pub curves_current: Option<String>,
+    /// PhotoCraft VFX: the OCIO config's colour spaces, for the OCIO Colorspace editor ([`ocio_spaces`]).
+    pub ocio_spaces: Vec<String>,
 }
 
 impl Default for EditorSetup {
@@ -263,7 +300,48 @@ impl Default for EditorSetup {
             stale: false,
             reported_clipping: Arc::new(std::sync::Mutex::new(None)),
             curves_current: None,
+            ocio_spaces: Vec::new(),
         }
+    }
+}
+
+/// The colour spaces of the OCIO config the Color Settings name, for the OCIO Colorspace editor; empty when the
+/// config does not load.
+pub(crate) fn ocio_spaces(app: &PhotocraftApp) -> Vec<String> {
+    photocraft_engine::ocio_viewer::sync_config(&app.session.prefs().file_handling.ocio_config)
+        .map(|cfg| cfg.colorspaces().iter().map(|c| c.name.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// One checkbox row of a VFX editor: flips `on` and reports the edit of the whole value as one set event.
+fn toggle_row(ui: &mut Ui, on: &mut bool, text: &str, label: &'static str, edit: &mut EditEvents<AdjustValue>, value: impl Fn(bool) -> AdjustValue) {
+    let before = *on;
+    if ui.checkbox(on, text).changed() {
+        edit.push(EditEvent::set(Mixed::Same(value(before)), value(*on), Arc::from(label), None));
+    }
+}
+
+/// One colour space dropdown of the OCIO Colorspace editor; reports the edit as one set event.
+fn space_row(
+    ui: &mut Ui,
+    id: &str,
+    text: &str,
+    space: &mut String,
+    spaces: &[String],
+    edit: &mut EditEvents<AdjustValue>,
+    value: impl Fn(String) -> AdjustValue,
+) {
+    let before = space.clone();
+    ui.horizontal(|ui| {
+        ui.label(text);
+        egui::ComboBox::from_id_salt(("ocioColorspace", id)).selected_text(space.as_str()).width(220.0).show_ui(ui, |ui| {
+            for name in ["scene_linear role"].iter().map(|s| s.to_string()).chain(spaces.iter().cloned()) {
+                ui.selectable_value(space, name.clone(), name);
+            }
+        });
+    });
+    if *space != before {
+        edit.push(EditEvent::set(Mixed::Same(value(before)), value(space.clone()), Arc::from("OCIO Colorspace"), None));
     }
 }
 
@@ -445,6 +523,29 @@ fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, c
         ("selectiveColor", AdjustValue::SelectiveColor { value }) => {
             let out = SelectiveColorEditor::new("Selective Color", Bind::bound(value)).context(context).show(ui);
             lifted(out.edit.events, |value| AdjustValue::SelectiveColor { value })
+        }
+        ("grade", AdjustValue::Grade { values, black_clamp, white_clamp }) => {
+            let fields = grade_fields();
+            let (bc, wc) = (*black_clamp, *white_clamp);
+            let out = AdjustSliders::new("Grade", &fields, Bind::bound(&mut *values)).context(context).show(ui);
+            let mut edit = out.events.map(move |values| AdjustValue::Grade { values, black_clamp: bc, white_clamp: wc });
+            let knobs = values.clone();
+            let w = *white_clamp;
+            toggle_row(ui, black_clamp, tl!("Black clamp"), "Grade", &mut edit, |on| AdjustValue::Grade { values: knobs.clone(), black_clamp: on, white_clamp: w });
+            let b = *black_clamp;
+            toggle_row(ui, white_clamp, tl!("White clamp"), "Grade", &mut edit, |on| AdjustValue::Grade { values: knobs.clone(), black_clamp: b, white_clamp: on });
+            AdjustOut { ask: None, edit, tone: None }
+        }
+        ("ocioColorspace", AdjustValue::OcioColorspace { input, output }) => {
+            let mut edit = EditEvents::new();
+            if setup.ocio_spaces.is_empty() {
+                ui.label(tl!("The OCIO config did not load: check Edit › Color Settings › OCIO Config."));
+            }
+            let out_now = output.clone();
+            space_row(ui, "in", tl!("In"), input, &setup.ocio_spaces, &mut edit, |input| AdjustValue::OcioColorspace { input, output: out_now.clone() });
+            let in_now = input.clone();
+            space_row(ui, "out", tl!("Out"), output, &setup.ocio_spaces, &mut edit, |output| AdjustValue::OcioColorspace { input: in_now.clone(), output });
+            AdjustOut { ask: None, edit, tone: None }
         }
         // A value of another kind than the editor's: nothing to draw.
         _ => AdjustOut::default(),
