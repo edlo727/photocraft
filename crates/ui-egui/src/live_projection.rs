@@ -555,7 +555,16 @@ pub(crate) fn show(
     // records each pointer's reading, which this view never runs, so a projection stroke read whatever the pen last
     // reported there (often a lifted pen's zero, which painted nothing). A mouse has no reading: pressure 1.
     let now_ms = ui.ctx().input(|i| i.time) * 1000.0;
-    app.stylus.record_pointer(now_ms, crate::stylus::StylusFeed::of(ui.ctx()).source().current());
+    // The runtime's pen source gives the reading; when it has none for this pass (no runtime pen source, as in the
+    // harness, or a touch it hasn't read yet), the pass's own Touch force is the pen's pressure.
+    let touch = ui.ctx().input(|i| {
+        i.raw.events.iter().rev().find_map(|e| match e {
+            egui::Event::Touch { phase: egui::TouchPhase::Start | egui::TouchPhase::Move, force: Some(f), .. } => Some(craft::behavior::PointerSample::new(*f).sanitized()),
+            _ => None,
+        })
+    });
+    let sample = crate::stylus::StylusFeed::of(ui.ctx()).source().current().or(touch);
+    app.stylus.record_pointer(now_ms, sample);
     let label = crate::canvas::tabs::tab_title_at(app, idx, view.zoom * 100.0);
     let mut next = None;
     let shown = craft::ui::canvas::Canvas::new(label).id(pass.host.canvas_id()).show_at(ui, rect, |ui, body| {
