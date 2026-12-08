@@ -65,7 +65,7 @@ fn a_clipped_grade_grades_only_its_base() {
     g.clipped = true;
     let top = raster(&d, "Top", [0.2, 0.4, 0.6, 1.0]);
     let under = raster(&d, "Under", [0.1, 0.1, 0.1, 1.0]);
-    d.layers = vec![under, base, g, top];
+    d.layers = [under, base, g, top].into_iter().collect();
 
     let (tree, pixels, _) = collect(&d, GroupExport::Branches);
     assert_eq!(tree.len(), 3, "the Grade rides on its base");
@@ -87,7 +87,7 @@ fn a_layer_clipped_in_normal_goes_atop_its_base() {
     let mut paint = raster(&d, "Paint", [1.0, 0.0, 0.0, 1.0]);
     paint.clipped = true;
     paint.opacity = 0.5;
-    d.layers = vec![base, paint];
+    d.layers = [base, paint].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     let clip = node(&nk, "Clip_Paint");
     assert!(clip.contains("operation atop") && clip.contains("mix 0.5"), "{clip}");
@@ -100,7 +100,7 @@ fn a_layer_mask_is_an_exr_layer_on_the_merge_mask_input() {
     let base = raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]);
     let mut top = raster(&d, "Top", [1.0, 0.0, 0.0, 1.0]);
     top.mask = Some(half_mask());
-    d.layers = vec![base, top];
+    d.layers = [base, top].into_iter().collect();
 
     let (tree, _, masks) = collect(&d, GroupExport::Branches);
     assert_eq!(masks, ["Top_mask"]);
@@ -126,7 +126,7 @@ fn a_mask_values_match_the_canvas() {
     let mut m = half_mask();
     m.density = 0.5;
     top.mask = Some(m);
-    d.layers = vec![top];
+    d.layers = [top].into_iter().collect();
     let mut c = Collector::new(&d, GroupExport::Branches, NO_PROGRESS, 0.6);
     let _ = c.list(&d.layers, true, 0);
     let (_, v) = &c.masks[0];
@@ -140,7 +140,7 @@ fn the_base_layer_mask_goes_into_its_coverage() {
     let mut d = doc();
     let mut base = raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]);
     base.mask = Some(half_mask());
-    d.layers = vec![base];
+    d.layers = [base].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     let m = node(&nk, "Mask_Base");
     assert!(m.contains("operation mask"), "{m}");
@@ -150,7 +150,7 @@ fn the_base_layer_mask_goes_into_its_coverage() {
 #[test]
 fn a_masked_layer_in_any_mode_is_masked_before_its_merge() {
     let mut d = doc();
-    d.layers = vec![raster(&d, "Base", [0.5, 0.5, 0.5, 1.0])];
+    d.layers = [raster(&d, "Base", [0.5, 0.5, 0.5, 1.0])].into_iter().collect();
     let mut top = raster(&d, "Top", [0.9, 0.2, 0.1, 0.8]);
     top.blend = BlendMode::Multiply;
     top.mask = Some(half_mask());
@@ -167,7 +167,7 @@ fn a_masked_adjustment_takes_its_mask_on_its_mask_input() {
     let mut d = doc();
     let mut g = grade("Warm");
     g.mask = Some(half_mask());
-    d.layers = vec![raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]), g];
+    d.layers = [raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]), g].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     // The mask is Shuffled off the bus beside the Grade, like a layer's…
     let shuffle = node(&nk, "ShuffleMask_Warm");
@@ -188,7 +188,7 @@ fn clipped_nodes_stack_under_their_base_column() {
     let base = raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]);
     let mut g = grade("Warm");
     g.clipped = true;
-    d.layers = vec![raster(&d, "BG", [0.2; 4]), base, g];
+    d.layers = [raster(&d, "BG", [0.2; 4]), base, g].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     let x = |name: &str| node(&nk, name).split("xpos ").nth(1).and_then(|t| t.lines().next()).map(str::to_string);
     assert_eq!(x("Grade_Warm"), x("Premult_Base"), "{nk}");
@@ -205,7 +205,7 @@ fn an_isolated_group_composites_its_children_then_merges_in_its_mode() {
     g.blend = BlendMode::Multiply;
     g.opacity = 0.75;
     g.mask = Some(half_mask());
-    d.layers = vec![bg, g];
+    d.layers = [bg, g].into_iter().collect();
 
     let nk = script(&d, GroupExport::Branches);
     // The children start their own comp…
@@ -225,7 +225,7 @@ fn a_pass_through_group_continues_the_comp() {
     let mut d = doc();
     let bg = raster(&d, "BG", [0.5, 0.5, 0.5, 1.0]);
     let a = raster(&d, "A", [1.0, 0.0, 0.0, 1.0]);
-    d.layers = vec![bg, DocLayer::group("Folder", vec![a])];
+    d.layers = [bg, DocLayer::group("Folder", vec![a])].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     assert!(node(&nk, "Merge_A").contains("push $NPremult_A\npush $NDot_Comp_BG"), "{nk}");
     assert!(!nk.contains(" name Merge_Folder\n"));
@@ -238,7 +238,7 @@ fn a_pass_through_group_at_partial_opacity_mixes_with_the_comp_beneath() {
     let a = raster(&d, "A", [1.0, 0.0, 0.0, 1.0]);
     let mut g = DocLayer::group("Folder", vec![a]);
     g.opacity = 0.4;
-    d.layers = vec![bg, g];
+    d.layers = [bg, g].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     let mix = node(&nk, "Merge_Folder");
     assert!(mix.contains("operation copy") && mix.contains("mix 0.4"), "{mix}");
@@ -253,7 +253,7 @@ fn merged_groups_are_one_exr_layer_in_the_groups_mode() {
     let b = raster(&d, "B", [0.0, 1.0, 0.0, 1.0]);
     let mut g = DocLayer::group("Shade", vec![a, b]);
     g.blend = BlendMode::Multiply;
-    d.layers = vec![bg, g];
+    d.layers = [bg, g].into_iter().collect();
 
     let (tree, pixels, _) = collect(&d, GroupExport::Merged);
     assert_eq!(pixels, ["BG", "Shade"]);
@@ -270,7 +270,7 @@ fn a_merged_pass_through_group_is_over() {
     let a = raster(&d, "A", [1.0, 0.0, 0.0, 1.0]);
     let mut b = raster(&d, "B", [0.0, 1.0, 0.0, 1.0]);
     b.blend = BlendMode::Screen;
-    d.layers = vec![raster(&d, "BG", [0.5; 4]), DocLayer::group("Folder", vec![a, b])];
+    d.layers = [raster(&d, "BG", [0.5; 4]), DocLayer::group("Folder", vec![a, b])].into_iter().collect();
     let (tree, _, _) = collect(&d, GroupExport::Merged);
     assert_eq!(tree[1].blend_mode, BlendMode::Normal);
     assert!(tree[1].approx, "a Screen child blended with the layers beneath; merged alone it can't");
@@ -281,7 +281,7 @@ fn hidden_layers_are_written_but_disabled() {
     let mut d = doc();
     let mut top = raster(&d, "Top", [1.0, 0.0, 0.0, 1.0]);
     top.visible = false;
-    d.layers = vec![raster(&d, "BG", [0.5; 4]), top];
+    d.layers = [raster(&d, "BG", [0.5; 4]), top].into_iter().collect();
     let (_, pixels, _) = collect(&d, GroupExport::Branches);
     assert_eq!(pixels, ["BG", "Top"]);
     assert!(node(&script(&d, GroupExport::Branches), "Merge_Top").contains("disable true"));
@@ -294,7 +294,7 @@ fn names_stay_unique_across_layers_and_masks() {
     a.mask = Some(half_mask());
     let b = raster(&d, "Top mask", [0.0, 1.0, 0.0, 1.0]);
     let c = raster(&d, "rgba", [0.0, 0.0, 1.0, 1.0]);
-    d.layers = vec![a, b, c];
+    d.layers = [a, b, c].into_iter().collect();
     let (_, pixels, masks) = collect(&d, GroupExport::Branches);
     assert_eq!(masks, ["Top_mask"]);
     assert_eq!(pixels, ["Top", "Top_mask_2", "rgba_layer"]);
@@ -305,7 +305,7 @@ fn export_writes_mask_channels_and_the_script() {
     let mut d = doc();
     let mut top = raster(&d, "Top", [1.0, 0.0, 0.0, 1.0]);
     top.mask = Some(half_mask());
-    d.layers = vec![raster(&d, "BG", [0.5; 4]), top];
+    d.layers = [raster(&d, "BG", [0.5; 4]), top].into_iter().collect();
     let dir = std::env::temp_dir().join(format!("photocraft-exr-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("comp.exr");
@@ -324,7 +324,7 @@ fn export_writes_mask_channels_and_the_script() {
 #[test]
 fn export_reports_progress_and_can_be_cancelled_before_writing() {
     let mut d = doc();
-    d.layers = vec![raster(&d, "BG", [0.5; 4]), raster(&d, "Top", [1.0, 0.0, 0.0, 1.0])];
+    d.layers = [raster(&d, "BG", [0.5; 4]), raster(&d, "Top", [1.0, 0.0, 0.0, 1.0])].into_iter().collect();
     let dir = std::env::temp_dir().join(format!("photocraft-exr-progress-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -381,7 +381,7 @@ fn a_clipped_masked_curves_takes_its_mask_beside_its_base_column() {
     let mut g = grade("Warm");
     g.clipped = true;
     g.mask = Some(half_mask());
-    d.layers = vec![raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]), g];
+    d.layers = [raster(&d, "Base", [0.5, 0.5, 0.5, 1.0]), g].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     let grade = node(&nk, "Grade_Warm");
     assert!(grade.contains("push $NShuffleMask_Warm\npush $NPremult_Base\nGrade"), "{grade}");
@@ -404,7 +404,7 @@ fn clipped_layers_and_masked_pass_through_groups_mix_with_keymix() {
     let a = raster(&d, "A", [1.0, 0.0, 0.0, 1.0]);
     let mut folder = DocLayer::group("Folder", vec![a]);
     folder.mask = Some(half_mask());
-    d.layers = vec![raster(&d, "BG", [0.2; 4]), base, g, m, folder];
+    d.layers = [raster(&d, "BG", [0.2; 4]), base, g, m, folder].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     // Only adjustments take a mask input; Merges never do.
     assert!(!nk.contains("inputs 2+1"), "{nk}");
@@ -427,7 +427,7 @@ fn a_matte_layer_reaches_its_merge_unpremultiplied() {
     top.mask = Some(half_mask());
     let mut plain = raster(&d, "Plain", [0.2, 0.4, 0.6, 0.5]);
     plain.blend = BlendMode::NukeMultiply;
-    d.layers = vec![base, top, plain];
+    d.layers = [base, top, plain].into_iter().collect();
     let nk = script(&d, GroupExport::Branches);
     assert!(node(&nk, "Unpremult_Top").starts_with("push $NMask_Top\n"), "{nk}");
     let merge = node(&nk, "Merge_Top");

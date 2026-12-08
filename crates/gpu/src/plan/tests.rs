@@ -452,7 +452,7 @@ fn a_live_stroke_plans_its_empty_layer_where_it_paints() {
     }
     let empty = Layer::raster("empty", photocraft_color::PixelFormat::RGBA32F);
     let id = empty.id;
-    doc.layers = vec![base, empty];
+    doc.layers = [base, empty].into_iter().collect();
     let uses = |p: &Plan<'_>| p.passes.iter().filter(|p| p.tex.as_ref().is_some_and(|t| t.layer == id)).count();
     assert_eq!(uses(&plan(&doc).expect("plans")), 0, "an empty layer costs nothing");
     let at = Rect::new(100, 200, 900, 700);

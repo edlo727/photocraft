@@ -7,8 +7,17 @@ license.workspace = true
 build = "build.rs"
 links = "photocraft_ocio"
 
-# No `[lints] workspace = true`: this crate holds PhotoCraft's only `unsafe` code (the FFI to
-# OpenColorIO), which the workspace forbids everywhere else.
+# Not `[lints] workspace = true`: this crate holds PhotoCraft's only `unsafe` code (the FFI to
+# OpenColorIO), which the workspace forbids everywhere else. The workspace's other lints, spelled out.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
 
 [build-dependencies]
 cc = "1"
