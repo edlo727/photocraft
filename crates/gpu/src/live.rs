@@ -328,12 +328,18 @@ fn cov_bilinear(t: texture_2d<f32>, q: vec2<f32>) -> f32 {
 
 fn coverage(k: i32, d: vec2<f32>) -> f32 {
     let q = d * u.slots[k].s.x;
-    switch k {
-        case 0: { return cov_bilinear(cov0, q); }
-        case 1: { return cov_bilinear(cov1, q); }
-        case 2: { return cov_bilinear(cov2, q); }
-        default: { return cov_bilinear(cov3, q); }
+    // One return at the end: DX12's FXC has rejected switches whose cases all return (be56b53854).
+    var c = 0.0;
+    if (k == 0) {
+        c = cov_bilinear(cov0, q);
+    } else if (k == 1) {
+        c = cov_bilinear(cov1, q);
+    } else if (k == 2) {
+        c = cov_bilinear(cov2, q);
+    } else {
+        c = cov_bilinear(cov3, q);
     }
+    return c;
 }
 
 // ---- brush blend modes: photocraft_color::blend's formulas (channel, blend_rgb_within), which

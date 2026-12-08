@@ -58,12 +58,18 @@ fn cov_bilinear(t: texture_2d<f32>, q: vec2<f32>) -> f32 {
 // Stroke slot `k`'s coverage at document pixel `d`.
 fn stroke_coverage(k: i32, d: vec2<f32>) -> f32 {
     let q = d * stroke.p[k].x;
-    switch k {
-        case 0: { return cov_bilinear(stroke_cov0, q); }
-        case 1: { return cov_bilinear(stroke_cov1, q); }
-        case 2: { return cov_bilinear(stroke_cov2, q); }
-        default: { return cov_bilinear(stroke_cov3, q); }
+    // One return at the end: DX12's FXC has rejected switches whose cases all return (be56b53854).
+    var c = 0.0;
+    if (k == 0) {
+        c = cov_bilinear(stroke_cov0, q);
+    } else if (k == 1) {
+        c = cov_bilinear(stroke_cov1, q);
+    } else if (k == 2) {
+        c = cov_bilinear(stroke_cov2, q);
+    } else {
+        c = cov_bilinear(stroke_cov3, q);
     }
+    return c;
 }
 
 // Large Brush Mode (PhotoCraft VFX): the strokes drawn so far over the sampled document colour
