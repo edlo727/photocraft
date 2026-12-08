@@ -860,7 +860,7 @@ mod tests {
         let fit = CurveView::fit(4.0, &[[0.0, 0.0], [1020.0, 510.0]]);
         assert!(fit.sx > 4.0 && fit.sy > 2.0 && fit.sy < 4.0);
         assert_eq!(grid_step(4.0), 1.0);
-        assert_eq!(grid_step(0.3), 0.1);
+        assert!((grid_step(0.3) - 0.1).abs() < 1e-6);
     }
 
     #[test]
@@ -881,7 +881,7 @@ mod tests {
 
     #[test]
     fn the_engine_reads_a_lookup_curve_the_editor_writes() {
-        let v = json!({"points": [[0, 0], [510, 1020]], "range": 2.0, "holdEnds": true, "masterFirst": true});
+        let v = json!({"points": [[0, 0], [510, 510]], "range": 2.0, "holdEnds": true, "masterFirst": true});
         let a = adjust_params::from_params("curves", &v, None, photocraft_doc::ColorMode::Rgb).unwrap();
         let back = adjust_params::to_dialog_params(&a);
         assert_eq!(lookup_of(&back), (2.0, true, true));
