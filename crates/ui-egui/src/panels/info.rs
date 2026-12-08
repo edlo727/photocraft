@@ -344,7 +344,22 @@ pub(super) fn info_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     } else {
         InfoPanel::new(tl!("Info"), &readings).show(ui);
     }
+    float_readout(app, ui);
     tool_hint(app, ui, readings.document.is_some());
+}
+
+/// PhotoCraft VFX 0.7: a 32-bit document also reads out the stored float values under the pointer (R, G, B, A to four
+/// decimals; linear light, above 1.0 and below 0 kept), as a compositor does, beside craft's 0–255 levels.
+fn float_readout(app: &mut PhotocraftApp, ui: &mut Ui) {
+    let float = app.session.active().is_some_and(|st| st.doc.depth == photocraft_color::SampleType::F32 && st.doc.quick_mask.is_none());
+    if !float {
+        return;
+    }
+    let rgba = hover_pixel(app).and_then(|p| pointer_sample(app, p));
+    let cell = |name: &str, at: usize| (Label::from(name.to_owned()), rgba.map(|c| Label::from(format!("{:.4}", c[at]))));
+    Divider::horizontal().show(ui);
+    Text::new(Label::from(tl!("32-bit values").to_owned())).show(ui);
+    info_block(ui, &[vec![cell("R:", 0), cell("G:", 1)], vec![cell("B:", 2), cell("A:", 3)]]);
 }
 
 /// A name and its value, or `None` for a dash — same cell shape as craft's Info panel.
