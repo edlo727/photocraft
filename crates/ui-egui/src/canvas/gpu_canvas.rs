@@ -580,6 +580,19 @@ impl GpuCanvas {
         CpuReason::Unsupported(e.0)
     }
 
+    /// [`Self::set_canvas_budget`] for Performance Mode: `profile` keys the mode and the out-of-memory errors, and the
+    /// budget is set only when it or `bytes` changed since the last call, so a budget set some other way stays
+    /// until then. PhotoCraft VFX 0.7.
+    pub fn set_profile_canvas_budget(&self, profile: u32, bytes: u64) {
+        let mut r = self.rs.renderer.write();
+        if let Some(res) = r.callback_resources.get_mut::<Resources>()
+            && res.profile_canvas_budget != Some((profile, bytes))
+        {
+            res.profile_canvas_budget = Some((profile, bytes));
+            res.canvas_budget.store(bytes, Ordering::Relaxed);
+        }
+    }
+
     /// The most the compositor's lower-stack cache may hold (Performance Mode: 512 MiB, 1.5 GiB or
     /// 4 GiB; see `photocraft_gpu::Compositor::set_composite_cache_cap`). PhotoCraft VFX 0.7.
     pub fn set_composite_cache_cap(&self, bytes: u64) {

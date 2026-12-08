@@ -386,12 +386,17 @@ fn hdr_intensity(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     ui.separator();
     ui.label(tl!("Intensity"));
-    let ev = &mut app.ui.tool_options.hdr_intensity;
+    // A copy, written back only when it changes: a write moves the tool options' revision, which reruns the bar.
+    let mut v = app.ui.tool_options.hdr_intensity;
+    let ev = &mut v;
     ui.add(egui::DragValue::new(ev).range(-10.0..=10.0).speed(0.05).fixed_decimals(2).suffix(" EV")).on_hover_text(tl!(
         "HDR paint on a 32-bit document: the foreground colour times 2 to this power (stops). +1 doubles it, +3 is 8×: values above 1.0 for glows, emissive passes and light. 0 paints the colour as picked."
     ));
     if *ev != 0.0 && ui.small_button(tl!("0")).on_hover_text(tl!("Back to 0 EV")).clicked() {
         *ev = 0.0;
+    }
+    if v != app.ui.tool_options.hdr_intensity {
+        app.ui.tool_options.hdr_intensity = v;
     }
 }
 
@@ -428,9 +433,15 @@ fn speed_taper(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 /// Brush › Large Brush Mode (PhotoCraft VFX 0.7, `canvas::large_brush`).
 fn large_brush_mode(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     ui.separator();
-    ui.checkbox(&mut app.ui.tool_options.large_brush_mode, tl!("Large Brush Mode")).on_hover_text(tl!(
+    // A copy, written back only when it changes (see `hdr_intensity`).
+    let mut on = app.ui.tool_options.large_brush_mode;
+    let changed = ui.checkbox(&mut on, tl!("Large Brush Mode")).on_hover_text(tl!(
         "For very large brushes on big 32-bit files. The stroke is previewed on the GPU while you paint and written at full precision when you lift the pen (a short pause on big strokes). Round brushes in Normal mode on a layer's pixels, without a selection; other strokes paint as usual."
-    ));
+    ))
+    .changed();
+    if changed {
+        app.ui.tool_options.large_brush_mode = on;
+    }
 }
 
 /// The paint members' view: `PaintBar` and the symmetry menu.

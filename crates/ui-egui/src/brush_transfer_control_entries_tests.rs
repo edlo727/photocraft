@@ -67,6 +67,8 @@ fn opacity_and_flow_offer_only_the_five_measured_controls() {
 fn wetness_mix_angle_and_unmeasured_controls_keep_their_entries() {
     let mut six = FIVE.to_vec();
     six.push("Rotation");
+    // PhotoCraft VFX 0.7: Pen Speed (Speed Taper) after Rotation.
+    six.push("Pen Speed");
     let mut transfer = harness(6, BrushSettings::default());
     assert_eq!(entries(&mut transfer, 2), six);
     assert_eq!(entries(&mut transfer, 3), six);

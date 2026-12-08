@@ -253,8 +253,9 @@ pub fn option_keys(tool: Tool) -> &'static [&'static str] {
         Tool::Crop => reset!(crop),
         Tool::PerspectiveCrop => reset!(perspective_crop, perspective_crop_grid),
         Tool::Eyedropper => reset!(eyedropper),
-        Tool::Brush => reset!(brush_clear),
-        Tool::Pencil => reset!(pencil_auto_erase, pencil_clear),
+        // Intensity and Large Brush Mode: PhotoCraft VFX 0.7.
+        Tool::Brush => reset!(brush_clear, hdr_intensity, large_brush_mode),
+        Tool::Pencil => reset!(pencil_auto_erase, pencil_clear, hdr_intensity),
         Tool::Eraser => reset!(eraser_mode, erase_to_history),
         Tool::Remove => reset!(remove_new_layer, remove_after_each_stroke, remove_subtract),
         // Add and the Magenta overlay again; Size, Hardness and Opacity come back with its brush (#16848, #16849).

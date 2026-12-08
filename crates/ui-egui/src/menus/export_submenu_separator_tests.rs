@@ -15,5 +15,10 @@ fn export_preferences_is_alone_between_separators() {
     assert!(at >= 2, "{ids:?}");
     assert_eq!(ids[at - 1], "---", "a separator above Export Preferences: {ids:?}");
     assert_eq!(ids.get(at + 1).map(String::as_str), Some("---"), "the separator below Export Preferences stays: {ids:?}");
-    assert_eq!(ids[..at - 1], ["file.export.quickExportAsPng", "file.export.exportAs"], "the first group keeps Quick Export and Export As: {ids:?}");
+    // PhotoCraft VFX 0.7 adds Export Multi-channel EXR (ACES)… after Export As.
+    assert_eq!(
+        ids[..at - 1],
+        ["file.export.quickExportAsPng", "file.export.exportAs", "file.export.exrAces"],
+        "the first group keeps Quick Export and Export As: {ids:?}"
+    );
 }

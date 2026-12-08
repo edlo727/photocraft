@@ -517,7 +517,7 @@ fn apply_force_gpu(app: &PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas) {
     gpu.set_force_gpu(force_gpu(app));
     let mode = app.session.prefs().performance.effective_performance_mode();
     let (_, canvas) = crate::gpu_canvas::profile_budgets(mode, 0, 0, crate::gpu_canvas::physical_memory(), gpu.video_memory(), 0, app.gpu_oom_retries);
-    gpu.set_canvas_budget(canvas);
+    gpu.set_profile_canvas_budget(budget_allowance(app).2, canvas);
     gpu.set_composite_cache_cap(crate::gpu_canvas::composite_cache_cap(mode));
 }
 
