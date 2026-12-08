@@ -32,7 +32,7 @@ mod tests {
         let w: u32 = std::env::var("PC_BENCH_W").ok().and_then(|v| v.parse().ok()).unwrap_or(4096);
         let h = w / 2;
         println!("BENCH size {w}x{h} F32 RGBA, start RSS {:.0} MB", rss_mb());
-        let mut s = Session::new();
+        let mut s = crate::session();
         t("file.new (32-bit)", || s.execute("file.new", json!({"width": w, "height": h, "depth": 32})).unwrap());
         let id = s.active().unwrap().active_layer.unwrap();
         t("fill synthetic HDR content (band writes)", || {

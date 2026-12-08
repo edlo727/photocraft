@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn projected_stroke_paints_where_the_view_looks_and_undoes() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
         // Look at yaw 90° (u = 540), straight ahead; dab the view centre in red.
         let p = json!({
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn a_stroke_written_on_a_worker_thread_lands_as_the_command_would_paint_it() {
         let new = || {
-            let mut s = Session::new();
+            let mut s = crate::session();
             s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
             s
         };
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn a_worker_stroke_prepared_before_another_edit_is_painted_again() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
         let job = ProjectedStrokeJob::prepare(&s, &red_dab(150.0)).unwrap();
         // Another stroke lands first: the job's pixels lack it and must not be taken.
@@ -708,7 +708,7 @@ mod tests {
     fn an_opaque_stroke_in_a_zoomed_out_view_covers_the_detail_under_it() {
         // A one-pixel checker on an opaque layer, painted at a quarter size: the old detail must
         // not show through the brush colour (it did, as speckle, on a background layer).
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "white"})).unwrap();
         let id = s.active().unwrap().active_layer.unwrap();
         s.edit("checker", |doc, _| {
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn live_preview_shows_the_brush_colour_with_its_tip_alpha() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
         let p = json!({
             "size": 30, "hardness": 0.0, "color": "#ff0000",
@@ -786,7 +786,7 @@ mod tests {
 
     #[test]
     fn the_live_preview_renders_only_new_points_and_matches_the_whole_stroke() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "white"})).unwrap();
         let p = json!({
             "size": 40, "hardness": 50, "color": "#3060c0", "smoothing": 0.3,
@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn projected_stroke_across_the_seam_paints_both_edges() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
         let p = json!({
             "points": [[200, 150]], "size": 40, "hardness": 1.0, "color": "#0000ff",

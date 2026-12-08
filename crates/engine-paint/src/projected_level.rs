@@ -465,7 +465,7 @@ mod tests {
     /// A 32-bit latlong whose red is 1 above a horizon tilted by `tilt` (and green 4.5, to check
     /// values above 1 survive).
     fn tilted_session(tilt: &Rot) -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 1024, "height": 512, "depth": 32})).unwrap();
         let st = s.active_mut().unwrap();
         let id = st.active_layer.unwrap();
@@ -540,7 +540,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("latlong.exr");
         crate::file_cmds::save_doc(&s.active().unwrap().doc, &src.to_string_lossy(), crate::file_cmds::SaveOpts::default()).unwrap();
-        let mut s = Session::new();
+        let mut s = crate::session();
         crate::file_cmds::open_bytes_as(&mut s, "latlong.exr", &std::fs::read(&src).unwrap(), None, None).unwrap();
         let green = {
             let d = s.active().unwrap();

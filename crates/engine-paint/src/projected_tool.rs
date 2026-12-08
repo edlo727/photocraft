@@ -314,7 +314,7 @@ mod tests {
     use crate::equirect::{Camera, IDENTITY, rotation_between};
 
     fn doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "white"})).unwrap();
         // A black band left of the centre, and a patch of grey dots to heal.
         s.execute("select.rect", json!({"x": 300, "y": 150, "width": 30, "height": 60})).unwrap();
@@ -376,7 +376,7 @@ mod tests {
 
     /// A 32-bit float (EXR-like) latlong: smooth HDR gradient with texture, and a black dot.
     fn float_doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "depth": 32, "background": "white"})).unwrap();
         let id = s.active().unwrap().doc.walk().iter().find(|(_, _, l)| l.surface().is_some()).map(|(_, _, l)| l.id).unwrap();
         s.select_layer(id).unwrap();
@@ -479,7 +479,7 @@ mod realistic {
     /// Ed's material, scaled: a 4096×2048 F32 latlong (multi-tile) with a gradient, per-pixel
     /// noise, HDR sky up to ~30 and a dark blemish.
     pub(crate) fn hdr_session() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 4096, "height": 2048, "depth": 32})).unwrap();
         let id = s.active().unwrap().doc.walk().iter().find(|(_, _, l)| l.surface().is_some()).map(|(_, _, l)| l.id).unwrap();
         s.select_layer(id).unwrap();

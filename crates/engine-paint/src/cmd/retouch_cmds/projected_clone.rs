@@ -292,7 +292,7 @@ mod tests {
     }
 
     fn doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 720, "height": 360, "background": "transparent"})).unwrap();
         s.execute("layer.new.layer", json!({"name": "paint"})).unwrap();
         s

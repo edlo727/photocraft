@@ -781,7 +781,7 @@ mod tests {
     /// A 2048×1024 F32 latlong: gradient, HDR, an `inf` and a `NaN`, and a red square at
     /// (1000..1040, 500..540).
     fn doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 2048, "height": 1024, "depth": 32})).unwrap();
         let id = s.active().unwrap().doc.walk().iter().find(|(_, _, l)| l.surface().is_some()).map(|(_, _, l)| l.id).unwrap();
         s.select_layer(id).unwrap();
@@ -947,7 +947,7 @@ pub fn projected_render(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let fmt = st.doc.pixel_format();
     let (w, h) = (proj.w as i32, proj.h as i32);
-    let mut temp = Session::new();
+    let mut temp = crate::session();
     temp.tools = s.tools.clone();
     *temp.presets_mut() = s.presets().clone();
     let depth = match fmt.sample {
@@ -994,7 +994,7 @@ mod render_tests {
 
     #[test]
     fn a_shape_drawn_in_the_view_lands_upright_on_an_f32_latlong() {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 2048, "height": 1024, "depth": 32})).unwrap();
         let view = json!({"yaw": 30.0, "pitch": 40.0, "fov": 60.0, "width": 800, "height": 600});
         let vp = ViewProjection::new(Camera { yaw: 30.0, pitch: 40.0, fov: 60.0 }, 800.0, 600.0);
@@ -1024,7 +1024,7 @@ mod move_region_tests {
     use crate::equirect::rotation_between;
 
     fn run(rotation: &Rot, sel: [i32; 4], full: bool) -> (Vec<f32>, Vec<f32>) {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 1024, "height": 512, "depth": 32})).unwrap();
         {
             let st = s.active_mut().unwrap();

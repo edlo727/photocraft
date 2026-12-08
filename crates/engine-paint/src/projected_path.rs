@@ -203,7 +203,7 @@ mod tests {
     use serde_json::json;
 
     fn session() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 4096, "height": 2048, "depth": 32})).unwrap();
         s
     }

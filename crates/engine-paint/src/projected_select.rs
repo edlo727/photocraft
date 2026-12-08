@@ -352,7 +352,7 @@ mod tests {
     use super::*;
 
     fn doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 360, "height": 180, "background": "white"})).unwrap();
         s
     }

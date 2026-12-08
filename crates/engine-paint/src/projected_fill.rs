@@ -241,7 +241,7 @@ mod tests {
 
     /// A 2048×1024 F32 latlong, black; a red (selection-free) gradient covers the whole sphere.
     fn f32_doc() -> Session {
-        let mut s = Session::new();
+        let mut s = crate::session();
         s.execute("file.new", json!({"width": 2048, "height": 1024, "depth": 32})).unwrap();
         s.execute("edit.fill", json!({"color": "#000000"})).unwrap();
         s
