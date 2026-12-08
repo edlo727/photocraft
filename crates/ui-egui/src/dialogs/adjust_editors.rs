@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use crate::PhotocraftApp;
 
 pub(crate) mod black_white_presets;
+pub(crate) mod nuke_curves;
 mod session;
 pub mod values;
 
@@ -167,6 +168,12 @@ pub enum AdjustValue {
         /// Clamp results above 1.
         white_clamp: bool,
     },
+    /// PhotoCraft VFX: a Curves adjustment in the Nuke ColorLookup editor ([`nuke_curves`]): its params' curve keys
+    /// ([`nuke_curves::KEYS`]), for curves using a range above 1, held ends or the master curve first.
+    NukeCurves {
+        /// The Curves params the editor owns.
+        params: Value,
+    },
     /// PhotoCraft VFX: Nuke's OCIOColorSpace, from one colour space (or role) of the OCIO config to another.
     OcioColorspace {
         /// The colour space converted from.
@@ -286,6 +293,9 @@ pub struct EditorSetup {
     pub curves_current: Option<String>,
     /// PhotoCraft VFX: the OCIO config's colour spaces, for the OCIO Colorspace editor ([`ocio_spaces`]).
     pub ocio_spaces: Vec<String>,
+    /// PhotoCraft VFX: the Curves can open in the Nuke ColorLookup editor (an RGB colour target, not a gray plane or a
+    /// channel set).
+    pub nuke_ok: bool,
 }
 
 impl Default for EditorSetup {
@@ -301,6 +311,7 @@ impl Default for EditorSetup {
             reported_clipping: Arc::new(std::sync::Mutex::new(None)),
             curves_current: None,
             ocio_spaces: Vec::new(),
+            nuke_ok: false,
         }
     }
 }
@@ -383,7 +394,9 @@ fn reset_legacy_toggle(value: BrightnessContrast, previous_legacy: bool, reset: 
 /// Shows the editor of `kind` over `value` for one pass.
 fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, cx: &mut AdjustDialogCx<'_>) -> AdjustOut {
     let context = cx.context;
-    match (kind, value) {
+    // PhotoCraft VFX: a switch between the framework Curves editor and the Nuke ColorLookup one replaces the variant.
+    let mut replace: Option<AdjustValue> = None;
+    let out = match (kind, &mut *value) {
         ("brightnessContrast", AdjustValue::BrightnessContrast { value }) => {
             let legacy = value.legacy;
             let out = BrightnessContrastEditor::new("Brightness/Contrast", Bind::bound(&mut *value)).context(context).show(ui);
@@ -452,7 +465,26 @@ fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, c
                 *curves = converted.clone();
                 edit.push(EditEvent::set(Mixed::Same(from), AdjustValue::Curves { curves: converted }, Arc::from("Curves Mode"), None));
             }
+            // PhotoCraft VFX: the Nuke ColorLookup editor (range above 1, held ends, master first, zoom and pan, typed
+            // linear values) for an RGB point curve.
+            if setup.nuke_ok
+                && curves.mode == craft::imaging::ui::adjust::CurvesMode::Points
+                && ui
+                    .button("Nuke ColorLookup…")
+                    .on_hover_text("Edit this curve in the Nuke ColorLookup editor: range above 1, held ends, master curve first, zoom and pan, typed values")
+                    .clicked()
+            {
+                let from = AdjustValue::Curves { curves: curves.clone() };
+                let to = AdjustValue::NukeCurves { params: values::nuke_params_of(curves) };
+                edit.push(EditEvent::set(Mixed::Same(from), to.clone(), Arc::from("Curves"), None));
+                replace = Some(to);
+            }
             AdjustOut { ask: preset.map(AdjustAsk::CurvesPreset), edit, tone: None }
+        }
+        ("curves", AdjustValue::NukeCurves { params }) => {
+            let (out, back) = nuke_curves_editor(ui, params, setup);
+            replace = back;
+            out
         }
         ("exposure", AdjustValue::Exposure { values }) => {
             let fields = AdjustField::exposure(&Env::of(ui).words::<AdjustWords>());
@@ -549,7 +581,55 @@ fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, c
         }
         // A value of another kind than the editor's: nothing to draw.
         _ => AdjustOut::default(),
+    };
+    if let Some(to) = replace {
+        *value = to;
     }
+    out
+}
+
+/// Gesture ids of the Nuke ColorLookup editor's drags, apart from the framework's.
+static NUKE_GESTURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 56);
+
+/// The Nuke ColorLookup Curves editor ([`nuke_curves`]) for one pass: a drag is one gesture (begin, updates, commit),
+/// a typed value or a button one set. Returns the framework Curves value to switch back to when asked.
+fn nuke_curves_editor(ui: &mut Ui, params: &mut Value, setup: &EditorSetup) -> (AdjustOut, Option<AdjustValue>) {
+    let label: Arc<str> = Arc::from("Curves");
+    let gesture_id = ui.scope_id().with("pc-nuke-curves-gesture");
+    let mut pending: Option<(u64, Value)> = ui.data(|d| d.get_temp(gesture_id));
+    let before = params.clone();
+    let e = nuke_curves::show(ui, params, &setup.histograms);
+    let mut edit = EditEvents::new();
+    let wrap = |params: Value| AdjustValue::NukeCurves { params };
+    if e.changed {
+        if e.commit && pending.is_none() {
+            edit.push(EditEvent::set(Mixed::Same(wrap(before.clone())), wrap(params.clone()), label.clone(), None));
+        } else {
+            let (id, _) = pending.get_or_insert_with(|| {
+                let id = NUKE_GESTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                edit.push(EditEvent::begin(craft::behavior::GestureId::new(id), Mixed::Same(wrap(before.clone())), label.clone(), None));
+                (id, before.clone())
+            });
+            edit.push(EditEvent::update(craft::behavior::GestureId::new(*id), wrap(params.clone())));
+        }
+    }
+    if e.commit
+        && let Some((id, from)) = pending.take()
+    {
+        edit.push(EditEvent::commit(craft::behavior::GestureId::new(id), Mixed::Same(wrap(from)), wrap(params.clone())));
+    }
+    ui.data_mut(|d| {
+        if let Some(p) = &pending {
+            d.insert_temp(gesture_id, p.clone());
+        } else {
+            d.remove::<(u64, Value)>(gesture_id);
+        }
+    });
+    let back = (e.to_photoshop && pending.is_none()).then(|| AdjustValue::Curves { curves: values::curves_of_nuke(params) });
+    if let Some(to) = &back {
+        edit.push(EditEvent::set(Mixed::Same(wrap(params.clone())), to.clone(), label, None));
+    }
+    (AdjustOut { ask: None, edit, tone: None }, back)
 }
 
 /// The editor of `kind` as the function a host calls each pass: it shows the editor over the value and returns the

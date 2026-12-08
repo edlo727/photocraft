@@ -216,6 +216,7 @@ pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj
         swatches: swatches(app),
         tone: record.tone,
         ocio_spaces: if kind == "ocioColorspace" { super::ocio_spaces(app) } else { Vec::new() },
+        nuke_ok: kind == "curves" && space == photocraft_doc::adjust::ToneSpace::Rgb && !gray,
         ..Default::default()
     };
     let armed = crate::layer_picker::armed(app).filter(|(layer, _)| *layer == id).map(|(_, picker)| picker);

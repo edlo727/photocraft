@@ -287,6 +287,9 @@ pub fn from_params(kind: &str, params: &Value, cx: &ValueCx) -> Result<AdjustVal
             value: BrightnessContrast::new(number(&v, "brightness", 0.0), number(&v, "contrast", 0.0), flag(&v, "legacy", false)),
         },
         "levels" => AdjustValue::Levels { levels: read_levels(&v, &tone_entries(space, cx.gray(), cx.isolated.as_ref())) },
+        // PhotoCraft VFX: curves using Nuke's lookup settings open in the Nuke ColorLookup editor (the framework panel
+        // spans 0..255 and has no such settings).
+        "curves" if nuke_ok(space, cx) && super::nuke_curves::uses_lookup(&v) => AdjustValue::NukeCurves { params: super::nuke_curves::only_keys(&v) },
         "curves" => AdjustValue::Curves { curves: read_curves(&v, &tone_entries(space, cx.gray(), cx.isolated.as_ref())) },
         "exposure" => AdjustValue::Exposure { values: vec![number(&v, "exposure", 0.0), number(&v, "offset", 0.0), number(&v, "gamma", 1.0)] },
         "vibrance" => AdjustValue::Vibrance { values: vec![number(&v, "vibrance", 0.0), number(&v, "saturation", 0.0)] },
@@ -345,6 +348,23 @@ fn grade_knob(v: &Value, key: &str, default: f64) -> f64 {
         Some(x) => x.as_f64().unwrap_or(default),
         None => default,
     }
+}
+
+/// Whether a Curves of `space` under `cx` can use the Nuke ColorLookup editor: RGB colour, no gray plane or channel set.
+pub(crate) fn nuke_ok(space: ToneSpace, cx: &ValueCx) -> bool {
+    space == ToneSpace::Rgb && !cx.gray() && cx.isolated.is_none()
+}
+
+/// The params of an RGB point `curves` as the Nuke ColorLookup editor edits them.
+pub(crate) fn nuke_params_of(curves: &ToneCurves) -> Value {
+    let mut out = Map::new();
+    write_curves(&mut out, &tone_entries(ToneSpace::Rgb, false, None), curves, ToneSpace::Rgb, &ValueCx::default());
+    super::nuke_curves::only_keys(&Value::Object(out))
+}
+
+/// The framework Curves value of the Nuke editor's params (range 1, no lookup settings).
+pub(crate) fn curves_of_nuke(params: &Value) -> ToneCurves {
+    read_curves(params, &tone_entries(ToneSpace::Rgb, false, None))
 }
 
 fn read_levels(v: &Value, entries: &[(ToneChannel, usize)]) -> Vec<Levels> {
@@ -460,6 +480,7 @@ fn kind_name(value: &AdjustValue) -> &'static str {
         AdjustValue::SelectiveColor { .. } => "selectiveColor",
         AdjustValue::Grade { .. } => "grade",
         AdjustValue::OcioColorspace { .. } => "ocioColorspace",
+        AdjustValue::NukeCurves { .. } => "curves",
     }
 }
 
@@ -579,6 +600,14 @@ fn write_params(value: &AdjustValue, cx: &ValueCx) -> Value {
             }
             out.insert("blackClamp".into(), json!(black_clamp));
             out.insert("whiteClamp".into(), json!(white_clamp));
+        }
+        AdjustValue::NukeCurves { params } => {
+            for key in super::nuke_curves::KEYS {
+                out.remove(key);
+                if let Some(x) = params.get(key) {
+                    out.insert(key.into(), x.clone());
+                }
+            }
         }
         AdjustValue::OcioColorspace { input, output } => {
             out.insert("in".into(), json!(input));
