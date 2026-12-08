@@ -280,7 +280,7 @@ mod tests {
         let doc = app.session.active().unwrap().doc.id.0;
         if let Some((offset, needed, budget)) = fit {
             let doc = doc.wrapping_add_signed(offset);
-            app.perf.gpu_layer_fit = Some(crate::gpu_canvas::LayerFit { doc, needed, budget });
+            app.perf.gpu_layer_fit = Some(crate::gpu_canvas::LayerFit { doc, needed, budget, forced: false });
         }
         if let Some(reason) = reason {
             crate::render_path::note(&mut app, doc, crate::render_path::Path::Cpu(reason));

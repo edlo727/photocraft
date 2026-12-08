@@ -39,6 +39,11 @@ pub(super) struct Resources {
     /// (bytes): when they don't fit, full refreshes go to the CPU ([`OVER_BUDGET`]).
     pub(super) layer_fit: Option<LayerFit>,
     pub(super) compositor_cache_budget: Option<u64>,
+    /// Rendering Mode › GPU (always) / Performance Mode › Maximum: refreshes stay on the GPU over the layer budget
+    /// (`GpuCanvas::set_force_gpu`, PhotoCraft VFX 0.7).
+    pub(super) force_gpu: bool,
+    /// Performance Mode's lower-stack cache cap (`GpuCanvas::set_composite_cache_cap`).
+    pub(super) compositor_cache_cap: Option<u64>,
     pub(super) compositor_focus: Option<photocraft_geom::Rect>,
     /// GPU bytes the documents' display textures may take together (see [`canvas_budget`]).
     pub(super) canvas_budget: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -370,6 +375,8 @@ impl Resources {
             compositor_budget: None,
             layer_fit: None,
             compositor_cache_budget: None,
+            force_gpu: false,
+            compositor_cache_cap: None,
             compositor_focus: None,
             canvas_budget: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(canvas_budget(physical_memory(), None))),
             residency: Default::default(),

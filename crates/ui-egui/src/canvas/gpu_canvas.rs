@@ -54,7 +54,8 @@ use budget::detect_video_memory;
 use budget::nvidia_video_memory;
 pub use budget::{
     COMPOSITOR_BUILDING, DEFER_PX, MIN_GPU_BUDGET, OVER_BUDGET, OVER_CANVAS_BUDGET, REFRESH_DEFERRED, REFRESH_OVER_BUDGET, canvas_budget, canvas_texture_bytes,
-    memory_budget, physical_memory, video_memory, vram_share,
+    composite_cache_cap, efficient_canvas_budget, efficient_memory_budget, forced_canvas_budget, forced_memory_budget, memory_budget, physical_memory,
+    profile_budgets, video_memory, vram_reserve, vram_share,
 };
 #[cfg(test)]
 use budget::{NVIDIA_VENDOR, bounded_output, drm_video_memory, parse_nvidia_smi};
@@ -445,6 +446,15 @@ impl GpuCanvas {
         }
     }
 
+    /// Rendering Mode › GPU (always) or Performance Mode › Maximum (PhotoCraft VFX 0.7): keep full and large refreshes on
+    /// the GPU even when their layer pages are over the memory budget (the compositor evicts and re-uploads pages).
+    pub fn set_force_gpu(&self, on: bool) {
+        let mut r = self.rs.renderer.write();
+        if let Some(res) = r.callback_resources.get_mut::<Resources>() {
+            res.force_gpu = on;
+        }
+    }
+
     /// The compositor's memory budget (`None` until [`GpuCanvas::set_memory_budget`]).
     pub fn memory_budget(&self) -> Option<u64> {
         let r = self.rs.renderer.read();
@@ -570,6 +580,25 @@ impl GpuCanvas {
         CpuReason::Unsupported(e.0)
     }
 
+    /// The most the compositor's lower-stack cache may hold (Performance Mode: 512 MiB, 1.5 GiB or
+    /// 4 GiB; see `photocraft_gpu::Compositor::set_composite_cache_cap`). PhotoCraft VFX 0.7.
+    pub fn set_composite_cache_cap(&self, bytes: u64) {
+        let mut r = self.rs.renderer.write();
+        if let Some(res) = r.callback_resources.get_mut::<Resources>() {
+            if res.compositor_cache_cap == Some(bytes) {
+                return;
+            }
+            res.compositor_cache_cap = Some(bytes);
+            let budget = res.compositor_budget;
+            if let Some(comp) = &mut res.compositor {
+                comp.set_composite_cache_cap(bytes);
+                if let Some(b) = budget {
+                    comp.set_memory_budget(b);
+                }
+            }
+        }
+    }
+
     /// Cap lower-stack composite reuse; zero disables it for profiling the uncached path.
     pub fn set_composite_cache_budget(&self, bytes: u64) {
         let mut r = self.rs.renderer.write();
@@ -618,7 +647,7 @@ impl GpuCanvas {
             comp.set_memory_budget(b);
         }
         let needed = comp.working_set(doc, doc.bounds());
-        let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, true) };
+        let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, true), forced: res.force_gpu };
         res.layer_fit = Some(fit);
         Some(fit)
     }
@@ -803,6 +832,9 @@ impl GpuCanvas {
             },
         };
         comp.set_health(self.health.clone());
+        if let Some(cap) = res.compositor_cache_cap {
+            comp.set_composite_cache_cap(cap);
+        }
         // Measured, not waited for: the timestamps come back a frame or two later.
         comp.measure_gpu_time(device, queue);
         if let Some(b) = res.compositor_budget {
@@ -830,7 +862,7 @@ impl GpuCanvas {
         let large = region.width() as u64 * region.height() as u64 >= self.defer_px.load(Ordering::Relaxed);
         if region == doc.bounds() || large {
             let needed = comp.working_set(doc, region);
-            let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, region == doc.bounds()) };
+            let fit = LayerFit { doc: doc.id.0, needed, budget: comp.fit_layers(needed, region == doc.bounds()), forced: res.force_gpu };
             res.layer_fit = Some(fit);
             if !fit.fits() {
                 res.compositor = Some(comp);

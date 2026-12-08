@@ -37,6 +37,8 @@ pub(super) mod artboard_guides;
 const MEMORY_PERCENT: &str = "performance.memoryUsagePercent";
 const MEMORY_MB: &str = "performance.memoryUsageMb";
 const RENDERING_MODE: &str = "performance.renderingMode";
+/// PhotoCraft VFX 0.7: how much of the graphics card the canvas plans for.
+const PERFORMANCE_MODE: &str = "performance.performanceMode";
 const USE_GPU: &str = "performance.useGpu";
 const GPU_BACKEND: &str = "performance.gpuBackend";
 const GPU_ADAPTER: &str = "performance.gpuAdapter";
@@ -120,6 +122,7 @@ impl CustomSettings<PrefPages> for PrefsCustom {
             MEMORY_PERCENT => memory_percent_row(ui, draft),
             MEMORY_MB => self.memory_mb_row(ui, draft),
             RENDERING_MODE => rendering_mode_row(ui, draft),
+            PERFORMANCE_MODE => performance_mode_row(ui, draft),
             RAW_XMP_SIDECARS => raw_xmp_sidecars_row(ui, draft),
             GPU_BACKEND => self.gpu_rows(ui, draft),
             SCRATCH_DISKS => scratch_disks_row(ui, draft),
@@ -628,7 +631,7 @@ pub(super) fn rendering_mode_value(draft: &SettingsDraft) -> String {
 fn rendering_mode_row(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
     let options = [
         ("auto".to_string(), tl!("Automatic (recommended)").to_string()),
-        ("gpu".to_string(), tl!("GPU").to_string()),
+        ("gpu".to_string(), tl!("GPU (always)").to_string()),
         ("cpu".to_string(), tl!("CPU / Compatibility").to_string()),
     ];
     let current = rendering_mode_value(draft);
@@ -639,7 +642,41 @@ fn rendering_mode_row(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
         draft.set(RENDERING_MODE, &next);
     }
     help(ui, tl!("Automatic uses GPU acceleration when available and falls back to CPU rendering on errors."));
+    help(ui, tl!("GPU (always) keeps large 32-bit documents and big brushes on the GPU: layers that don't fit are paged in and out on the GPU instead of redrawing on the CPU, within the Performance Mode's budget. CPU rendering is then used only if the device fails."));
     help(ui, tl!("Applies at next launch."));
+}
+
+/// The Performance Mode the draft holds; unset, it follows Rendering Mode (GPU (always) is Maximum), as
+/// `Performance::effective_performance_mode` does.
+pub(super) fn performance_mode_value(draft: &SettingsDraft) -> String {
+    draft.get::<String>(PERFORMANCE_MODE).unwrap_or_else(|| if rendering_mode_value(draft) == "gpu" { "maximum".into() } else { "balanced".into() })
+}
+
+/// Preferences › Performance › Performance Mode (PhotoCraft VFX 0.7): how much of the graphics card the canvas plans for
+/// (`prefs::PerformanceMode`, the budgets in `gpu_canvas::profile_budgets`).
+fn performance_mode_row(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
+    let options = [
+        ("efficient".to_string(), tl!("Efficient (8–16 GB cards)").to_string()),
+        ("balanced".to_string(), tl!("Balanced (recommended)").to_string()),
+        ("maximum".to_string(), tl!("Maximum (24 GB cards and up)").to_string()),
+    ];
+    let current = performance_mode_value(draft);
+    let shown = match choose(ui, tl!("Performance Mode"), "performance-mode", current.clone(), &options) {
+        Some(next) if next != current => {
+            draft.set(PERFORMANCE_MODE, &next);
+            next
+        }
+        _ => current,
+    };
+    help(
+        ui,
+        match shown.as_str() {
+            "efficient" => tl!("Plans for about half of the graphics card's memory, so large 16- and 32-bit documents, depth changes and other apps on the same card don't run it out of memory. Best for 8–16 GB cards."),
+            "maximum" => tl!("Plans for most of the graphics card's memory (a reserve of at least 2.5 GB stays free) and pages layers that don't fit in and out on the GPU instead of redrawing on the CPU. Best for 24 GB cards and up."),
+            _ => tl!("Plans for about three quarters of the graphics card's memory and redraws on the CPU when a document's layers don't fit."),
+        },
+    );
+    help(ui, tl!("After a GPU out-of-memory error the canvas rebuilds itself with a smaller budget."));
 }
 
 /// Per disk a checkbox and a path, an Add disk button, and the warning when the scratch directory reports no free space.

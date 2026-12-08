@@ -216,7 +216,7 @@ fn the_status_message_and_the_trailing_note_stand_on_the_readouts_line() {
     h.state_mut().ui.status = message.into();
     h.state_mut().ui.status_error = true;
     let doc = h.state().session.active().map(|st| st.doc.id.0).expect("a document is open");
-    h.state_mut().perf.gpu_layer_fit = Some(crate::canvas::gpu_canvas::LayerFit { doc, needed: 2 << 30, budget: 1 << 30 });
+    h.state_mut().perf.gpu_layer_fit = Some(crate::canvas::gpu_canvas::LayerFit { doc, needed: 2 << 30, budget: 1 << 30, forced: false });
     h.run_steps(4);
     let centre = |h: &H, label: &str| {
         let Some(node) = h.query_all_by_label(label).max_by(|a, b| a.rect().bottom().total_cmp(&b.rect().bottom())) else {

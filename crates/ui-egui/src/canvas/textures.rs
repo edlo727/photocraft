@@ -342,7 +342,7 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     // next full refresh. Once per switch: the fit then names this document.
     if present && app.perf.gpu_layer_fit.is_none_or(|f| f.doc != id.0) {
         gpu_budget(app, &gpu, idx, false, visible);
-        let fit = gpu.measure_fit(&doc).unwrap_or(crate::gpu_canvas::LayerFit { doc: id.0, needed: 0, budget: 0 });
+        let fit = gpu.measure_fit(&doc).unwrap_or(crate::gpu_canvas::LayerFit { doc: id.0, needed: 0, budget: 0, forced: false });
         crate::render_path::layer_fit(app, fit);
     }
     if present && current {
@@ -374,6 +374,7 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     }
     // Display textures for a canvas this large would not fit the GPU: the reduced CPU canvas
     // draws it (checked before the memory budget, which walks the history, every frame).
+    apply_force_gpu(app, &gpu);
     if !gpu.fits_canvas(&doc) {
         crate::background_redraw::cancel(app, id);
         // Drawn on the CPU canvas: no layer budget applies to it.
@@ -469,6 +470,7 @@ pub(crate) fn refresh_live_now(app: &mut PhotocraftApp) {
 /// structural change, not per brush dab) and whenever either preference changes.
 fn gpu_budget(app: &mut PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas, idx: usize, partial: bool, visible: DRect) {
     gpu.set_focus(Some(visible));
+    apply_force_gpu(app, gpu);
     let allowance = budget_allowance(app);
     let changed = app.perf.gpu_budget_allowance != allowance;
     if partial && !changed && gpu.memory_budget().is_some() {
@@ -476,7 +478,10 @@ fn gpu_budget(app: &mut PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas, idx: 
     }
     let Some(st) = app.session.documents().get(idx) else { return };
     let pixels = st.memory_bytes() as u64;
-    let budget = crate::gpu_canvas::memory_budget(allowance.0, pixels, crate::gpu_canvas::physical_memory(), gpu.video_memory(), allowance.1);
+    // Performance Mode (PhotoCraft VFX 0.7): Efficient, Balanced (0.24's budget) or Maximum, smaller after out-of-memory errors.
+    let mode = app.session.prefs().performance.effective_performance_mode();
+    let ram = crate::gpu_canvas::physical_memory();
+    let (budget, _) = crate::gpu_canvas::profile_budgets(mode, allowance.0, pixels, ram, gpu.video_memory(), allowance.1, app.gpu_oom_retries);
     gpu.set_memory_budget(budget);
     app.perf.gpu_budget_mb = budget >> 20;
     app.perf.gpu_budget_allowance = allowance;
@@ -486,9 +491,34 @@ fn gpu_budget(app: &mut PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas, idx: 
 }
 
 /// Memory Usage and GPU Memory (Preferences › Performance), in bytes.
-fn budget_allowance(app: &PhotocraftApp) -> (u64, u64) {
+fn budget_allowance(app: &PhotocraftApp) -> (u64, u64, u32) {
     let performance = &app.session.prefs().performance;
-    (u64::from(performance.effective_memory_usage_mb()).saturating_mul(1 << 20), u64::from(performance.gpu_memory_mb).saturating_mul(1 << 20))
+    // A key for Performance Mode and the out-of-memory errors so far: a change to either resizes the budget too.
+    let profile = performance.effective_performance_mode() as u32 * 16 + app.gpu_oom_retries.min(15);
+    (u64::from(performance.effective_memory_usage_mb()).saturating_mul(1 << 20), u64::from(performance.gpu_memory_mb).saturating_mul(1 << 20), profile)
+}
+
+/// Rendering Mode › GPU (always) or Performance Mode › Maximum (Preferences › Performance, PhotoCraft VFX 0.7): stay on
+/// the GPU for large 32-bit documents and big brushes, paging layers in and out, instead of redrawing on the CPU when
+/// they are over the memory budget.
+pub(crate) fn force_gpu(app: &PhotocraftApp) -> bool {
+    use photocraft_engine::prefs::{PerformanceMode, RenderingMode};
+    let p = &app.session.prefs().performance;
+    match p.effective_rendering_mode() {
+        RenderingMode::Gpu => true,
+        RenderingMode::Cpu => false,
+        RenderingMode::Auto => p.effective_performance_mode() == PerformanceMode::Maximum,
+    }
+}
+
+/// Tell the GPU canvas whether [`force_gpu`] is on, and size its canvas texture budget and lower-stack cache from
+/// Performance Mode (`gpu_canvas::profile_budgets`), smaller after out-of-memory errors.
+fn apply_force_gpu(app: &PhotocraftApp, gpu: &crate::gpu_canvas::GpuCanvas) {
+    gpu.set_force_gpu(force_gpu(app));
+    let mode = app.session.prefs().performance.effective_performance_mode();
+    let (_, canvas) = crate::gpu_canvas::profile_budgets(mode, 0, 0, crate::gpu_canvas::physical_memory(), gpu.video_memory(), 0, app.gpu_oom_retries);
+    gpu.set_canvas_budget(canvas);
+    gpu.set_composite_cache_cap(crate::gpu_canvas::composite_cache_cap(mode));
 }
 
 /// The document pixels a view shows, with a margin for filtering. Uses all four canvas corners

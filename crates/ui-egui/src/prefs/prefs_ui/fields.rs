@@ -217,7 +217,7 @@ pub(super) fn rules(ctx: &egui::Context) -> Vec<SettingRule> {
     // themes), Rendering Mode's select, the Graphics block, the Memory Usage block and its labelled percent checkbox.
     // The Graphics block hangs on the backend, which every system has, not on the Linux-only adapter.
     for path in
-        ["interface.appearanceMode", "performance.renderingMode", "performance.gpuBackend", "performance.memoryUsageMb", "performance.memoryUsagePercent"]
+        ["interface.appearanceMode", "performance.renderingMode", "performance.performanceMode", "performance.gpuBackend", "performance.memoryUsageMb", "performance.memoryUsagePercent"]
     {
         tweak(&mut rules, path, |r| r.custom_rows());
     }
