@@ -147,12 +147,36 @@ pub(crate) struct ChannelThumbs<'a> {
     st: &'a photocraft_engine::DocState,
     show_color: bool,
     reduced: OnceCell<Reduced>,
+    /// Strokes are going down (PhotoCraft VFX 0.7): the composite and colour rows keep the pixels they show.
+    painting: bool,
+}
+
+thread_local! {
+    /// The document and pixel revision the composite and colour rows last showed, held while strokes go down.
+    static SHOWN_PIXELS: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
 }
 
 impl<'a> ChannelThumbs<'a> {
     /// The thumbnails of `doc`, tinted as the preferences' Show Channels in Color says.
     pub(crate) fn new(app: &'a PhotocraftApp, doc: &'a photocraft_engine::DocState) -> Self {
-        Self { st: doc, show_color: app.session.prefs().interface.show_channels_in_color, reduced: OnceCell::new() }
+        // While strokes are going down (a drag, or Large Brush Mode strokes still drawing, writing or landing), the
+        // composite and colour thumbnails wait: each one recomposites the whole document on the CPU, which put a hitch
+        // on every big stroke's landing frame (PhotoCraft VFX 0.7). They catch up once painting pauses.
+        let lbm = &app.large_brush;
+        let painting = crate::canvas::tools::in_gesture(app) || lbm.stroke.is_some() || !lbm.commits.is_empty() || !lbm.landed.is_empty();
+        Self { st: doc, show_color: app.session.prefs().interface.show_channels_in_color, reduced: OnceCell::new(), painting }
+    }
+
+    /// The pixel revision the composite and colour rows show: the document's, or while painting the one they last showed.
+    fn shown_pixels(&self) -> u64 {
+        let (doc, now) = (self.st.doc.id.0, self.st.pixel_revision);
+        SHOWN_PIXELS.with(|shown| match shown.get() {
+            Some((d, held)) if self.painting && d == doc => held,
+            _ => {
+                shown.set(Some((doc, now)));
+                now
+            }
+        })
     }
 
     fn reduced(&self) -> &Reduced {
@@ -188,7 +212,7 @@ impl ThumbSource<Row> for ChannelThumbs<'_> {
         // (`crate::scratch_reads`).
         let scratch = crate::scratch_reads::generation();
         match key {
-            Row::Composite | Row::Color(_) => Revision::of(&(doc.id.0, self.st.pixel_revision, self.show_color, size, scratch)),
+            Row::Composite | Row::Color(_) => Revision::of(&(doc.id.0, self.shown_pixels(), self.show_color, size, scratch)),
             // A channel-list change with empty damage still refreshes these: they follow their own surface.
             _ => Revision::of(&(doc.id.0, self.st.active_layer, self.surface(key).map(photocraft_raster::Surface::generation), size, scratch)),
         }
