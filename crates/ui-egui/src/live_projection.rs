@@ -595,7 +595,7 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     let middle = ctx.input(|i| i.pointer.button_down(PointerButton::Middle));
     let looking = tool == Tool::Hand || space || middle;
     // A stroke whose release this canvas never saw (released over a panel, focus lost) ends.
-    if !ctx.input(|i| i.pointer.any_down()) && !response.drag_stopped() && app.projection_live.as_ref().is_some_and(|l| l.doc == idx) {
+    if release_unseen(&ctx, &response, "stroke") && app.projection_live.as_ref().is_some_and(|l| l.doc == idx) {
         app.projection_live = None;
     }
     let paints = (matches!(tool, Tool::Brush | Tool::Eraser | Tool::CloneStamp) || retouch_cmd(app, tool, false).is_some()) && !looking;
@@ -614,6 +614,16 @@ pub fn canvas(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect
     overlays(app, &f, &cam, &vp, &doc, paints);
     view.projection = Some(cam);
     view
+}
+
+/// The buttons are up and the canvas saw no drag end, on this pass and the one before. egui reports a drag's end
+/// (`drag_stopped`) a pass after the input shows the release, so one pass alone would drop every stroke at its release.
+/// `what` keeps the callers' memories apart.
+fn release_unseen(ctx: &egui::Context, response: &egui::Response, what: &'static str) -> bool {
+    let id = response.id.with(("pc-release-unseen", what));
+    let now = !ctx.input(|i| i.pointer.any_down()) && !response.drag_stopped() && !response.dragged();
+    let before = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(id, false), now));
+    now && before
 }
 
 /// What one frame of the live projection canvas works with.
@@ -1282,7 +1292,7 @@ fn patch(
         json!({"command": "paint.patch", "params": {"mode": "source", "target": crate::canvas::paint_target(app)}, "rotation": q.concat(), "projection": view_json(cam, vp)})
     };
     // A drag whose release this canvas never saw ends (and the ants stop following it).
-    if !ctx.input(|i| i.pointer.any_down()) && !response.drag_stopped() {
+    if release_unseen(ctx, response, "patch") {
         ctx.data_mut(|d| {
             d.remove::<PatchDrag>(id);
             d.remove_temp::<egui::Vec2>(ants_shift_id(idx));
