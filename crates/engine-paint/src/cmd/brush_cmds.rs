@@ -225,6 +225,17 @@ pub fn resolve_brush(s: &Session, p: &Value, cmd: &str) -> Result<BrushSettings>
         b.smoothing.amount = v.clamp(0.0, 1.0);
     }
     b.color = color(p.get("color"), s.tools.foreground);
+    // HDR paint on a 32-bit document: the colour times 2^intensity (stops), as Photoshop's
+    // 32-bit Color Picker's Intensity and Krita's scene-linear painting allow: values above 1.0
+    // for glows and light passes. Other depths can't hold them and ignore it.
+    if let Some(ev) = p.get("intensity").and_then(Value::as_f64).filter(|v| v.is_finite() && *v != 0.0)
+        && s.active().is_some_and(|st| st.doc.depth == photocraft_color::SampleType::F32)
+    {
+        let k = 2f32.powf(ev.clamp(-20.0, 20.0) as f32);
+        for c in &mut b.color[..3] {
+            *c *= k;
+        }
+    }
     let rgb = [b.color[0], b.color[1], b.color[2]];
     b.color_cmyk =
         if p.get("color").is_none_or(Value::is_null) { s.tools.picked_role_cmyk(0).map(|k| (rgb, k)) } else { s.tools.matching_cmyk(rgb).map(|k| (rgb, k)) };
@@ -664,7 +675,7 @@ fn spacing_warning(brush: &BrushSettings, pts: &[StrokePoint]) -> Option<(f64, S
     }
     let first = apply_pose(&brush, *first);
     let pitch = DabBuilder::new(&brush).step_len(&first);
-    let step = StepInput { point: first, direction: 0.0, initial_direction: 0.0, step: 0 };
+    let step = StepInput { point: first, direction: 0.0, initial_direction: 0.0, step: 0, speed: 0.0 };
     let diameter = base_diameter(&brush, &step).max(1.0);
     let length: f64 = pts.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).filter(|d| d.is_finite()).sum();
     (length > f64::from(diameter) / 2.0 && pitch > length).then(|| {
@@ -811,12 +822,21 @@ pub trait LiveStrokeExt {
     /// then says `"fromLive": true`); any other command drops the offer. The command still runs
     /// through the normal dispatch, so authorization, the journal and history are unchanged.
     fn offer_live_stroke(&mut self, live: LiveStroke) -> Result<()>;
+
+    /// [`Self::offer_live_stroke`] for a `paint.projectedStroke` written on a worker thread
+    /// ([`ProjectedStrokeJob`]): the command with the same params takes its pixels when the
+    /// document hasn't changed since the job was prepared.
+    fn offer_projected_stroke(&mut self, done: ProjectedCommit);
 }
 
 impl LiveStrokeExt for Session {
     fn offer_live_stroke(&mut self, live: LiveStroke) -> Result<()> {
         self.live_commit = Some(live.into_commit()?);
         Ok(())
+    }
+
+    fn offer_projected_stroke(&mut self, done: ProjectedCommit) {
+        self.live_commit = Some(done.0);
     }
 }
 
@@ -853,6 +873,8 @@ pub struct LiveStroke {
     points: Vec<StrokePoint>,
     /// The document and revision the stroke started on.
     base: (photocraft_doc::DocId, u64),
+    /// The document itself (see [`LiveCommit::base_doc`]).
+    base_doc: std::sync::Weak<photocraft_doc::Document>,
 }
 
 pub use photocraft_engine_core::LiveCommit;
@@ -866,6 +888,16 @@ impl LiveStroke {
     /// Start a live stroke of `cmd`: `paint.stroke` (the Brush and Eraser) or `paint.pencil`.
     /// Committing `cmd` with the same params and `"seed": live.seed` gives the same pixels.
     pub fn begin_with(s: &Session, cmd: &str, p: &Value) -> Result<Self> {
+        let (mut live, pts) = Self::prepare_with(s, cmd, p)?;
+        live.push(&pts)?;
+        Ok(live)
+    }
+
+    /// [`begin_with`](Self::begin_with) without rendering: the stroke set up on the session,
+    /// and the points of `p` it would render. [`push`](Self::push) them, on another thread if
+    /// need be (Large Brush Mode renders a released stroke off the UI thread), and the result
+    /// is what `begin_with` gives.
+    pub fn prepare_with(s: &Session, cmd: &str, p: &Value) -> Result<(Self, Vec<StrokePoint>)> {
         let captured = crate::channel_cmds::inject_target(s, cmd, p.clone());
         let p = &captured;
         has_paintable(s).map_err(EngineError::Other)?;
@@ -881,6 +913,7 @@ impl LiveStroke {
         let (layer, mut brush, zoom) = stroke_target(s, p, brush)?;
         let st = s.active().ok_or(EngineError::NoDocument)?;
         let base = (st.doc.id, st.revision);
+        let base_doc = std::sync::Arc::downgrade(&st.doc);
         let mut doc = (*st.doc).clone();
         let sel = doc.selection.clone();
         let table = paint_color_table(&doc, p);
@@ -922,7 +955,7 @@ impl LiveStroke {
             .collect();
         let mirror_distinct = vec![false; mirrors.len()];
         let pre = surf.clone();
-        let mut live = Self {
+        let live = Self {
             doc: std::sync::Arc::new(doc),
             seed,
             auto_erase_background,
@@ -942,9 +975,9 @@ impl LiveStroke {
             cmyk: doc_cmyk_space(s),
             points: Vec::new(),
             base,
+            base_doc,
         };
-        live.push(&pts)?;
-        Ok(live)
+        Ok((live, pts))
     }
 
     /// The stroke as its commit would take it over (see [`LiveCommit`]).
@@ -955,12 +988,21 @@ impl LiveStroke {
             mixer: None,
             cmd: self.cmd,
             base: self.base,
+            base_doc: self.base_doc,
             params: self.params,
             seed: Some(self.seed),
             points: self.points,
             surface: surf.clone(),
             bounds,
         })
+    }
+
+    /// The surface the stroke paints as painted so far, what it held before the stroke, and
+    /// everything the stroke touched. Committing takes this surface's tiles as they are, so
+    /// Large Brush Mode's commit thread converts the changed ones for the canvas ahead of time.
+    pub fn painted(&self) -> Option<(&Surface, &Surface, Rect)> {
+        let surf = crate::channel_cmds::read_target_surface(&self.doc, self.layer, &self.params).ok()?;
+        Some((surf, &self.pre, self.bounds()))
     }
 
     /// Everything the stroke has touched so far.
@@ -1009,7 +1051,7 @@ impl LiveStroke {
                     None => {
                         // Leaving the single-pass preview: take its smoothing tail back first.
                         if !old.is_empty() {
-                            surf.write_region(old, &self.pre.read_region(old));
+                            surf.copy_region_from(&self.pre, old);
                         }
                         (photocraft_paint::UnionLive::default(), true, old)
                     }
@@ -1053,6 +1095,7 @@ fn pct(p: &Value, k: &str, d: f32) -> f32 {
     num(p, k).unwrap_or(d).clamp(0.0, 100.0) / 100.0
 }
 
+pub mod gpu_preview;
 pub mod mixer_live;
 fn mixer_brush(s: &mut Session, p: &Value) -> Result<Value> {
     mixer_live::run(s, p)
@@ -1882,7 +1925,7 @@ fn bitmap_threshold_color(s: &Session, c: [f32; 4]) -> [f32; 4] {
 /// The colour table painting on `p`'s target must stay inside: an Indexed Color document's, or
 /// pure black/white for a Bitmap document (#17601), when the target is layer pixels (masks and
 /// channels are gray, not indexed or bitmap).
-fn paint_color_table(doc: &photocraft_doc::Document, p: &Value) -> Option<photocraft_doc::ColorTable> {
+pub(crate) fn paint_color_table(doc: &photocraft_doc::Document, p: &Value) -> Option<photocraft_doc::ColorTable> {
     let pixels = crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels;
     if !pixels {
         return None;
@@ -2000,6 +2043,8 @@ mod color_replacement_cmyk_tests;
 
 #[cfg(test)]
 mod mixer_live_tests;
+pub(crate) mod projected;
+pub use projected::{PreviewOverlay, ProjectedCommit, ProjectedPreview, ProjectedStrokeJob, paint_projected_stroke};
 
 #[cfg(test)]
 #[path = "color_replacement_history_name_tests.rs"]

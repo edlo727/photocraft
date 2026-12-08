@@ -1544,3 +1544,23 @@ fn file_encoding_source_images_roundtrips_and_defaults_when_absent() {
         assert_eq!(old.file_encoding, photocraft_doc::FileEncoding { jpeg_quality: Some(80), ..Default::default() });
     }
 }
+
+/// Window › Spherical's setup round-trips as the app wrote it; a manifest without it (an older
+/// build, or a document never set up) loads with none.
+#[test]
+fn spherical_setup_roundtrips_and_defaults_when_absent() {
+    let mut doc = Document::new("pano", photocraft_doc::Size::new(4, 2), ColorMode::Rgb, SampleType::F32);
+    doc.spherical = Some(std::sync::Arc::from(r#"{"version":1,"shots":[{"name":"cam01"}]}"#));
+    let bytes = save_to_bytes(&doc, &SaveOptions::default()).unwrap();
+    let loaded = load_from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.spherical.as_deref(), doc.spherical.as_deref());
+    assert_eq!(loaded, doc);
+    let mut json = serde_json::to_value(read_manifest(&bytes).unwrap().document).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("spherical").is_some());
+    let old: photocraft_format::manifest::DocM = serde_json::from_value(json).unwrap();
+    assert_eq!(old.spherical, None);
+    // Not set up: nothing written.
+    let plain = Document::new("flat", photocraft_doc::Size::new(4, 2), ColorMode::Rgb, SampleType::U8);
+    let json = serde_json::to_value(read_manifest(&save_to_bytes(&plain, &SaveOptions::default()).unwrap()).unwrap().document).unwrap();
+    assert!(json.get("spherical").is_none());
+}

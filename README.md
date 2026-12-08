@@ -39,6 +39,47 @@
   <a href="https://getartcraft.com/apps">All Crafting Apps</a>
 </p>
 
+<h2 align="center">PhotoCraft Projection Edition</h2>
+
+<p align="center">
+  <b>An unofficial build for matte painting and 360° work:</b> paint, clone and fill straight inside a latlong<br>
+  with Equirectangular Live Projection, on top of PhotoCraft VFX's 32-bit ACEScg, OpenColorIO and Large Brush Mode.
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/D_voEKHKOJY"><img src="docs/images/projection-demo-thumb.jpg" width="720" alt="PhotoCraft Projection Edition demo: Lasso and Content-Aware Fill, then Clone Stamp, inside a live perspective view of a 20K 32-bit EXR panorama"></a>
+  <br>
+  <sub>▶ <a href="https://youtu.be/D_voEKHKOJY">Watch the demo on YouTube</a> · <a href="https://github.com/edlo727/photocraft/releases/latest">Download the latest Windows build</a></sub>
+</p>
+
+### Equirectangular Live Projection (Ctrl+Alt+Shift+J)
+- Opens a perspective view into a 2:1 latlong. Look around with the mouse or arrow keys; the scroll wheel sets the field of view. The status bar shows yaw, pitch and FOV.
+- Brush, Clone Stamp, Spot Healing, Lasso and Content-Aware Fill, Gradient, Paint Bucket, Paste, Move, Free Transform, the Pen tools, Type and Shapes all work through the view. Edits are written back to the latlong and wrap across the ±180° seam.
+- Built for big 32-bit EXRs (tested on 20K plates). HDR values are kept.
+
+### Included from PhotoCraft VFX 0.7.0
+This edition is merged with [metalrahul/photocraft-vfx](https://github.com/metalrahul/photocraft-vfx): 32-bit scene-linear ACEScg, OpenColorIO viewer, Viewer Channel (R/G/B/A/Y), Large Brush Mode for 16K float plates (including brush blend modes), Nuke-matched blend modes, Grade and Curves, and EXR export with a Nuke script. The Windows build has OpenColorIO 2.4.2 built in.
+
+### Build it yourself
+The Windows exe is built by GitHub Actions ([projection-windows.yml](.github/workflows/projection-windows.yml), MSVC + vcpkg OpenColorIO). Locally: `cargo build --release -p photocraft` with `VCPKG_ROOT` set (or `PHOTOCRAFT_NO_OCIO=1` to build without colorspaces).
+
+<sub>Unofficial, maintained by Ed Lopez (edlo727). Not affiliated with or endorsed by the PhotoCraft team or the PhotoCraft VFX author. MIT OR Apache-2.0, same as PhotoCraft.</sub>
+
+<br>
+
+<h2 align="center">PhotoCraft VFX</h2>
+
+<p align="center">
+  <b>This fork adds VFX features:</b> 32-bit scene-linear ACEScg, OpenColorIO, Large Brush Mode for 16K float plates,<br>
+  Nuke-matched blend modes, Grade and Curves, and EXR export with a ready-made Nuke script.
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/2dZ_dE4wUco"><img src="https://img.youtube.com/vi/2dZ_dE4wUco/maxresdefault.jpg" width="720" alt="PhotoCraft VFX v0.6.0 demo video: 32-bit HDR painting, ACES/OCIO and a round trip to Nuke"></a>
+  <br>
+  <sub>▶ <a href="https://youtu.be/2dZ_dE4wUco">Watch the demo on YouTube</a> · <a href="https://github.com/metalrahul/photocraft-vfx/releases/latest">Download the latest Windows build</a></sub>
+</p>
+
 <br>
 
 <p align="center">
@@ -272,6 +313,19 @@ Japanese fonts for the UI and Type tool come from [craft-fonts](https://github.c
 git clone https://github.com/storytold/craft-fonts ../craft-fonts
 CRAFT_FONTS_DIR="$PWD/../craft-fonts" cargo run --release -p photocraft
 ```
+
+### Building with OpenColorIO (PhotoCraft VFX)
+
+The VFX branch links [OpenColorIO](https://opencolorio.org/) (the colour management Nuke uses) statically, so releases need nothing installed. To build it yourself you need [vcpkg](https://github.com/microsoft/vcpkg) once; the repo's `vcpkg.json` pins OpenColorIO 2.4.2 and the first `cargo build` builds it into `vcpkg_installed/` (10–20 minutes, then cached):
+
+```sh
+git clone https://github.com/microsoft/vcpkg ../vcpkg
+../vcpkg/bootstrap-vcpkg.sh          # Windows: ..\vcpkg\bootstrap-vcpkg.bat
+export VCPKG_ROOT="$PWD/../vcpkg"     # Windows: setx VCPKG_ROOT <path>, then a new terminal
+cargo build --release -p photocraft
+```
+
+`OCIO_ROOT=<prefix>` uses an existing OpenColorIO 2.4.2 install instead, and `PHOTOCRAFT_NO_OCIO=1` builds without it (no OCIO colorspace features; the web build always does). The default config is OCIO's built-in ACES 1.3 studio config; `crates/ocio` explains the rest.
 
 New contributors and AI agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/`](docs/).
 

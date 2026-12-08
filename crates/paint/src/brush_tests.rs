@@ -2149,3 +2149,29 @@ fn touches_covers_every_pixel_with_coverage() {
     assert!(r.touches(Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX)), "huge, without a huge scan");
     assert!(!r.touches(Rect::new(1_000_000, 1_000_000, i32::MAX, i32::MAX)));
 }
+
+/// Pen Speed: a still pen paints at full value, a fast one towards the minimum, smoothed over
+/// the stroke's times; points without times read as still.
+#[test]
+fn pen_speed_thins_a_fast_stroke() {
+    use crate::dynamics::{PathWalker, StepInput, base_diameter};
+    let mut b = BrushSettings { size: 100.0, pressure_size: false, ..Default::default() };
+    b.shape_dynamics.enabled = true;
+    b.shape_dynamics.size.control = Control::PenSpeed;
+    b.shape_dynamics.size.minimum = 0.2;
+    let walk = |ms_per_px: f64| {
+        let mut w = PathWalker::new(None);
+        let mut steps: Vec<StepInput> = Vec::new();
+        for i in 0..=40 {
+            let x = f64::from(i) * 10.0;
+            w.push(StrokePoint { time: x * ms_per_px, ..StrokePoint::new(x, 0.0, 1.0) }, &|_| 5.0, &mut |s| steps.push(s));
+        }
+        steps.last().map(|s| base_diameter(&b, s)).unwrap_or(0.0)
+    };
+    let (slow, fast) = (walk(10.0), walk(0.05));
+    assert!(slow > 90.0, "a slow pen paints (nearly) full size: {slow}");
+    assert!((20.0..40.0).contains(&fast), "a fast one thins towards the minimum: {fast}");
+    // No times: still.
+    let still = walk(0.0);
+    assert!(still > 99.0, "{still}");
+}

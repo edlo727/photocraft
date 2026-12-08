@@ -6,6 +6,11 @@ use super::{
 impl PhotocraftApp {
     /// Run an engine command, reporting errors in the status bar.
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        // A projection stroke still being written lands first (live_projection_commit.rs), so
+        // commands see it; brush, colour and layer-selection commands don't need to wait.
+        if !crate::live_projection::commit_tool_state_only(id) {
+            crate::live_projection::finish_commit(self, true);
+        }
         let params = if id == "select.findLayers" { crate::layer_filter_ui::find::params_for_run(self, params) } else { params };
         let library_change = matches!(id, "actions.clearAll" | "actions.reset" | "actions.replace" | "actions.undoLibrary");
         if library_change && let Err(error) = actions::library::idle(self, id) {
@@ -29,6 +34,10 @@ impl PhotocraftApp {
             return result;
         }
         if let Some(result) = mask_trash_prompt::intercept(self, id, &params) {
+            return result;
+        }
+        // Projection Edition: Make Selection / Fill / Stroke Path in View › Equirectangular Live Projection.
+        if let Some(result) = crate::live_projection_path::intercept_run(self, id, &params) {
             return result;
         }
         if let Some(result) = crate::dialogs::raw_options_ui::intercept(self, id, &params) {

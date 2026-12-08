@@ -1395,6 +1395,8 @@ impl Session {
                 WorkResult::Decoded(imported) => {
                     let (mut r, damaged) = *imported;
                     crate::file_cmds::tag_exr_colorspace(s, &name_a, &mut r.document);
+                    // File Handling's ACEScg options, before the colour prompt looks at the profile.
+                    crate::file_cmds::prepare_opened(s, &name_a, &mut r.document);
                     crate::file_cmds::raw_defaults(s, &r.warnings, &mut r.document);
                     let raw = r.warnings.iter().any(|w| w.contains(photocraft_io::raw::DEVELOPED_NOTE));
                     let damaged = confirm_damage && damaged;

@@ -58,11 +58,23 @@ pub fn window_title(app: &PhotocraftApp) -> String {
     window_title_for(app, crate::os_window::identity())
 }
 
+/// OS window title for this unofficial variant (Projection Edition), so it is never mistaken for
+/// the official app. Only the stable identity is renamed; Nightly keeps its own channel name.
+pub const WINDOW_APP_NAME: &str = "PhotoCraft Projection Edition (unofficial)";
+
+/// The app name the OS window title carries for `identity`.
+pub(crate) const fn os_app_name(identity: crate::os_window::LaunchIdentity) -> &'static str {
+    match identity {
+        crate::os_window::LaunchIdentity::Stable => WINDOW_APP_NAME,
+        other => crate::os_window::name_for(other),
+    }
+}
+
 fn window_title_for(app: &PhotocraftApp, identity: crate::os_window::LaunchIdentity) -> String {
     let active = app.session.active();
     let document = active.map(|d| (d.doc.name.as_str(), d.is_dirty()));
     let mark = active.map(|d| crate::canvas::tabs::copyright_prefix(app, d)).unwrap_or_default();
-    crate::channel_titles::os_title(crate::os_window::name_for(identity), document, app.session.prefs().interface.show_file_name_in_title, mark)
+    crate::channel_titles::os_title(os_app_name(identity), document, app.session.prefs().interface.show_file_name_in_title, mark)
 }
 
 #[cfg(test)]

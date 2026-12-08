@@ -408,6 +408,11 @@ pub(crate) fn params(app: &mut PhotocraftApp, command: &str, spec: &str) -> Vec<
             if command == "plugin.install" && p.key == "path" {
                 p = p.browse(PathKind::open_file(&["wasm"]));
             }
+            // Color Settings › OCIO Config (PhotoCraft VFX 0.7): a config.ocio picked from disk (empty: $OCIO, else the built-in ACES config).
+            if command == "edit.colorSettings" && p.key == "ocioConfig" {
+                p.label = craft::ui::runtime::env::Label::from(tl!("OCIO Config (ACES)"));
+                p = p.browse(PathKind::open_file(&["ocio"]));
+            }
             p
         })
         .collect();

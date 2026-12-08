@@ -128,3 +128,12 @@ fn the_document_title_is_drawn_after_the_last_menu_at_125_percent() {
     assert!(drawn.left() > help.right(), "the document title {drawn:?} lies after Help {help:?}");
     assert!(!cut, "the document title is whole");
 }
+
+/// Projection Edition: the stable OS window title names the unofficial variant; Nightly keeps its name.
+#[test]
+fn the_os_title_names_the_unofficial_projection_edition() {
+    use crate::os_window::LaunchIdentity;
+    let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    assert_eq!(super::window_title_for(&app, LaunchIdentity::Stable), "PhotoCraft Projection Edition (unofficial)");
+    assert_eq!(super::os_app_name(LaunchIdentity::NightlyV1), crate::os_window::name_for(LaunchIdentity::NightlyV1));
+}

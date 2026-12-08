@@ -147,5 +147,16 @@ mod unchanged_edit_history_tests;
 #[cfg(test)]
 mod vertical_mask_alt_drag_tests;
 
+/// Projection Edition: `type.create` params for point text `text` at `(x, y)` typed in the live projection view, as
+/// a Type-tool click creates it (the options bar's styles and orientation), with the typed text in place of the
+/// placeholder.
+pub(crate) fn projection_text_params(app: &PhotocraftApp, x: f64, y: f64, text: &str) -> serde_json::Value {
+    let mut p = pointer::create_params(app, false, &pointer::TypeSnapshot::live(app));
+    p["text"] = serde_json::json!(text);
+    p["x"] = serde_json::json!(x.round());
+    p["y"] = serde_json::json!(y.round());
+    p
+}
+
 #[cfg(test)]
 mod special_modes_overlay_tests;

@@ -317,6 +317,10 @@ pub struct LiveCommit {
     pub mixer: Option<(MixerState, MixerState)>,
     pub cmd: String,
     pub base: (photocraft_doc::DocId, u64),
+    /// The document the stroke started on: when only the revision moved since (selecting a
+    /// layer bumps it without touching the document), the stroke still matches. Empty: the
+    /// revision alone decides.
+    pub base_doc: std::sync::Weak<photocraft_doc::Document>,
     pub params: Value,
     /// The Brush's and Pencil's seed; the retouching tools have none.
     pub seed: Option<u64>,
@@ -339,8 +343,11 @@ impl LiveCommit {
     /// Whether a commit of `cmd` with `p` and `pts` on the session's active document takes these pixels.
     pub fn matches(&self, s: &Session, cmd: &str, p: &Value, pts: &[StrokePoint]) -> bool {
         let base = s.active().map(|st| (st.doc.id, st.revision));
+        // The same document, though the revision moved on without changing it (a layer
+        // selected while Large Brush Mode's write ran): its pixels still fit.
+        let same_doc = s.active().is_some_and(|st| st.doc.id == self.base.0 && self.base_doc.upgrade().is_some_and(|d| std::sync::Arc::ptr_eq(&d, &st.doc)));
         self.cmd == cmd
-            && base == Some(self.base)
+            && (base == Some(self.base) || same_doc)
             && p.get("seed").and_then(Value::as_u64) == self.seed
             && self.points == pts
             && Self::settings(p) == Self::settings(&self.params)

@@ -582,6 +582,50 @@ mod triangle_history_ui_tests {
     }
 }
 
+/// Projection Edition: `shape.create` params, with the options bar's fill and stroke, of a Shape-tool drag from
+/// `start` to `end` in the live projection view (view px; `paint.projectedTool` maps them onto the sphere). ⇧
+/// constrains the box to a square and a line to 45°; the flat canvas's whole-pixel snapping does not apply in view px.
+/// `None` for the Custom Shape or a drag under a pixel.
+pub(crate) fn projection_params(app: &PhotocraftApp, tool: Tool, start: [f64; 2], end: [f64; 2], shift: bool) -> Option<Value> {
+    let o = &app.ui.tool_options;
+    let (mut dx, mut dy) = (end[0] - start[0], end[1] - start[1]);
+    if tool == Tool::CustomShape || dx.hypot(dy) < 1.0 {
+        return None;
+    }
+    let kind = kind_of(tool);
+    let geometry = if tool == Tool::Line {
+        if shift {
+            let tan30 = std::f64::consts::FRAC_PI_6.tan();
+            (dx, dy) = if dy.abs() < dx.abs() * tan30 {
+                (dx, 0.0)
+            } else if dx.abs() < dy.abs() * tan30 {
+                (0.0, dy)
+            } else {
+                let m = dx.abs().min(dy.abs());
+                (m.copysign(dx), m.copysign(dy))
+            };
+        }
+        ShapeGeometry::Line { from: Point::new(start[0], start[1]), to: Point::new(start[0] + dx, start[1] + dy), weight: f64::from(o.line_weight.max(1.0)) }
+    } else {
+        if shift {
+            let m = dx.abs().max(dy.abs());
+            (dx, dy) = (m.copysign(dx), m.copysign(dy));
+        }
+        let rect = Rect::new(start[0], start[1], start[0] + dx, start[1] + dy).abs();
+        if rect.width() < 1.0 || rect.height() < 1.0 {
+            return None;
+        }
+        match tool {
+            Tool::EllipseShape => ShapeGeometry::Ellipse { rect },
+            Tool::Triangle => ShapeGeometry::Triangle { rect, corner_radius: f64::from(o.corner_radius) },
+            Tool::Polygon => ShapeGeometry::Polygon { rect, sides: o.polygon_sides, star_ratio: 1.0 },
+            Tool::Star => ShapeGeometry::Polygon { rect, sides: 5, star_ratio: 0.5 },
+            _ => ShapeGeometry::Rect { rect, radii: [f64::from(o.corner_radius); 4] },
+        }
+    };
+    create_params(app, &geometry, kind).ok().map(|p| with_tool_radius(app, kind, p))
+}
+
 #[cfg(test)]
 #[path = "star_align_edges_tests.rs"]
 mod star_align_edges_tests;

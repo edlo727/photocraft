@@ -433,7 +433,7 @@ impl LiveRetouch {
         let bounds = self.bounds();
         let (surf, _) = crate::channel_cmds::target_surface(std::sync::Arc::make_mut(&mut self.doc), self.id, &self.params)?;
         let surface = surf.clone();
-        Ok(crate::brush_cmds::LiveCommit { mixer: None, cmd: self.cmd, base: self.base, params: self.params, seed: None, points: self.points, surface, bounds })
+        Ok(crate::brush_cmds::LiveCommit { mixer: None, cmd: self.cmd, base: self.base, base_doc: std::sync::Weak::new(), params: self.params, seed: None, points: self.points, surface, bounds })
     }
 
     /// Render more points; returns the rectangle that changed. Each changed area is redrawn from
@@ -465,7 +465,7 @@ impl LiveRetouch {
         if !old.is_empty() {
             // Back to the stroke without the previous tail.
             let (surf, _) = crate::channel_cmds::target_surface(std::sync::Arc::make_mut(&mut self.doc), self.id, &self.params)?;
-            surf.write_region(old, &self.pre_surf.read_region(old));
+            surf.copy_region_from(&self.pre_surf, old);
             self.renderer.mark_dirty(old);
             dmg = old;
         }

@@ -27,13 +27,15 @@ use crate::history_keys;
 use crate::pressure_curve_ui;
 use crate::state::Tool;
 
-pub const CONTROLS: [(Control, &str); 8] = [
+pub const CONTROLS: [(Control, &str); 9] = [
     (Control::Off, "Off"),
     (Control::Fade, "Fade"),
     (Control::PenPressure, "Pen Pressure"),
     (Control::PenTilt, "Pen Tilt"),
     (Control::StylusWheel, "Stylus Wheel"),
     (Control::Rotation, "Rotation"),
+    // PhotoCraft VFX 0.7: stroke speed (Speed Taper in the Brush options bar).
+    (Control::PenSpeed, "Pen Speed"),
     (Control::InitialDirection, "Initial Direction"),
     (Control::Direction, "Direction"),
 ];
@@ -267,9 +269,10 @@ impl Pane<'_> {
         let n = if matches!(id, "brush-opacity-ctl" | "brush-flow-ctl") {
             5
         } else if angle || matches!(d.control, Control::InitialDirection | Control::Direction) {
-            8
+            9
         } else {
-            6
+            // Through Pen Speed; the direction controls only for angles.
+            7
         };
         let controls: Vec<DynamicControl<Control>> = CONTROLS[..n]
             .iter()
@@ -277,7 +280,7 @@ impl Pane<'_> {
                 let entry = DynamicControl::new(*control, tl!(*label));
                 match control {
                     Control::Fade if !angle => entry.fade().curve(),
-                    Control::PenPressure | Control::PenTilt | Control::StylusWheel | Control::Rotation if !angle => entry.curve(),
+                    Control::PenPressure | Control::PenTilt | Control::StylusWheel | Control::Rotation | Control::PenSpeed if !angle => entry.curve(),
                     _ => entry,
                 }
             })

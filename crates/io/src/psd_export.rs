@@ -489,6 +489,14 @@ impl Ex<'_> {
             if w.is_empty() {
                 self.warnings.push(format!("layer \"{}\": {} adjustment is not yet written to PSD", l.name, a.label()));
             }
+            // Photoshop's Curves are 0..1 point curves, channels first: a Nuke
+            // ColorLookup-style range, held ends or master-first order don't carry over.
+            if matches!(a, photocraft_doc::Adjustment::Curves { lookup, .. } if !lookup.is_default()) {
+                self.warnings.push(format!(
+                    "layer \"{}\": Curves range, held ends and master-first order are not saved to PSD (points above 1.0 are clipped); save as .pcraft to keep them",
+                    l.name
+                ));
+            }
             // Photoshop's `clrL` descriptor has no interpolation setting, so the
             // reopened layer renders trilinear.
             if matches!(a, photocraft_doc::Adjustment::ColorLookup { tetrahedral: true, .. }) {

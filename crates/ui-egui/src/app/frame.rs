@@ -275,6 +275,9 @@ impl PhotocraftApp {
         // The Keyboard Shortcuts dialog draws while its session is open.
         prefs_ui::show_shortcuts(self, ui);
         crate::dialogs::run(self, ui);
+        // Projection Edition: View › Export Projection View… and Level Panorama… panels.
+        crate::live_projection_level::windows(self, &ctx);
+        crate::float_display::sync(self);
         canvas::extra_windows(self, ui);
         screen_picker::show(self, ui);
         smart_svg_ui::poll(self, &ctx);

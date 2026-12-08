@@ -409,6 +409,10 @@ pub(crate) fn apply_flat_format(r: &mut ImportResult, bytes: &[u8], format: Opti
     // The decoder's count of frames or pages left out (set above) stays alongside the encoding.
     let encoding = file_encoding_as(format, bytes);
     r.document.file_encoding = photocraft_doc::FileEncoding { source_images: r.document.file_encoding.source_images.or(encoding.source_images), ..encoding };
+    // A document opened from a half EXR saves back as one.
+    if format == Some(Format::OpenExr) && img.is_some_and(|i| i.sample_type() == CSample::F16) {
+        r.document.file_encoding.exr_half = Some(true);
+    }
     if format == Some(Format::Tga) && img.is_some_and(|i| i.layout() == ChannelLayout::Rgba) {
         tga_alpha_to_channel(&mut r.document)?;
     }
@@ -2017,6 +2021,12 @@ pub fn export_flat_with_renderer(
     }
     if format == Format::Tiff {
         warnings.extend(crate::tiff_layers::flat_transparency_and_channels(doc, &mut img, opts.tiff_transparency, opts.preserve_alpha)?);
+    }
+    // OpenEXR half float: a document opened from a half EXR saves back as one. craft-image-codecs
+    // writes whatever sample type the image carries, so the choice is made here rather than
+    // through an encode option, as it was when the EXR codec lived in this tree.
+    if format == Format::OpenExr && doc.file_encoding.exr_half == Some(true) && img.sample_type() == CSample::F32 {
+        img = map_bands(&img, img.layout(), CSample::F16, |v| v)?;
     }
     strip_exif(&mut img, format, opts, &mut warnings);
     encode_image(&img, format, opts, warnings)

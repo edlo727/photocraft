@@ -79,6 +79,14 @@ choice!(
     RenderingMode { Auto = "auto", Gpu = "gpu", Cpu = "cpu" } default Auto
 );
 choice!(
+    /// How much of the graphics card the canvas plans for (Preferences › Performance ›
+    /// Performance Mode). Efficient: about half the card, leaving room for other apps and smaller
+    /// cards (8–16 GB). Balanced: about three quarters, falling back to the CPU when layers don't
+    /// fit. Maximum: most of the card minus a safety reserve, layers that don't fit paged in and
+    /// out on the GPU (24 GB cards and up).
+    PerformanceMode { Efficient = "efficient", Balanced = "balanced", Maximum = "maximum" } default Balanced
+);
+choice!(
     /// Linux display server of the desktop app's window (applies at next launch). `x11` runs
     /// PhotoCraft through XWayland on a Wayland session, where native file drag and drop works
     /// (winit 0.30 has none on Wayland, issue #386); fractional scaling may then look softer.
@@ -661,6 +669,11 @@ pub struct FileHandling {
     /// Most renderers write ACEScg EXRs without stating the colour space. With this on, an EXR
     /// that would otherwise open as linear sRGB opens as ACEScg (AP1, linear) instead.
     pub exr_aces_cg: bool,
+    /// VFX working space: every RGB or grayscale image opens converted to 32-bit linear ACEScg,
+    /// as a Nuke Read node set to its input colour space → ACEScg. The file's own profile (sRGB
+    /// when it has none) is decoded and its primaries and white point converted to AP1 / ACES
+    /// white by the CMS. Off: images open in their own space and depth.
+    pub open_images_as_aces_cg: bool,
     pub ask_before_saving_layered_tiff: bool,
     pub maximize_psd_compatibility: Ask,
     /// A `.pcraft` save also writes the flattened document at its canvas size as
@@ -674,6 +687,10 @@ pub struct FileHandling {
     /// A folder whose `.cube`, `.3dl` and `.look` files Color Lookup lists under its built-in
     /// looks (native only, #6558). Empty lists none.
     pub lut_folder: String,
+    /// The OpenColorIO config for the OCIO viewer and the OCIO Colorspace adjustment: a
+    /// `config.ocio` path or an `ocio://` URI. Empty: `$OCIO` when set (as Nuke), else OCIO's
+    /// built-in ACES 1.3 studio config.
+    pub ocio_config: String,
 }
 
 /// The autosave choice nearest to `minutes`, the larger one on a tie: 1-4 read as 5, 45 as 60 and
@@ -713,6 +730,7 @@ impl Default for FileHandling {
             pdf_first_page: 0,
             pdf_last_page: 0,
             exr_aces_cg: false,
+            open_images_as_aces_cg: false,
             ask_before_saving_layered_tiff: true,
             maximize_psd_compatibility: Ask::Always,
             pcraft_full_composite: false,
@@ -720,6 +738,7 @@ impl Default for FileHandling {
             recent_file_count: 20,
             recent_files: Vec::new(),
             lut_folder: String::new(),
+            ocio_config: String::new(),
         }
     }
 }
@@ -819,7 +838,12 @@ pub struct Performance {
     /// Draw the canvas with the GPU (applies at next launch).
     pub use_gpu: bool,
     /// Explicit rendering policy. None preserves older useGpu/gpuBackend preferences.
+    /// `Gpu` (GPU, always) also keeps over-budget documents on the GPU: larger memory budgets and
+    /// no CPU redraw when the layers don't fit (see `forced_memory_budget` in ui-egui).
     pub rendering_mode: Option<RenderingMode>,
+    /// GPU memory profile (see [`PerformanceMode`]). None follows Rendering Mode: GPU (always)
+    /// is Maximum, anything else Balanced.
+    pub performance_mode: Option<PerformanceMode>,
     /// Graphics backend (applies at next launch; see [`GpuBackend`]).
     pub gpu_backend: GpuBackend,
     /// Which graphics adapter the window and canvas use on a machine with several (applies at
@@ -853,6 +877,12 @@ impl Performance {
     /// Resolve old preferences without allowing legacy flags to override an explicit mode.
     pub fn effective_rendering_mode(&self) -> RenderingMode {
         self.rendering_mode.unwrap_or_else(|| if !self.use_gpu || self.gpu_backend == GpuBackend::Cpu { RenderingMode::Cpu } else { RenderingMode::Auto })
+    }
+
+    /// The Performance Mode in effect: the stored one, else Maximum under Rendering Mode › GPU
+    /// (always), which planned for most of the card before the setting existed, else Balanced.
+    pub fn effective_performance_mode(&self) -> PerformanceMode {
+        self.performance_mode.unwrap_or(if self.effective_rendering_mode() == RenderingMode::Gpu { PerformanceMode::Maximum } else { PerformanceMode::Balanced })
     }
 
     /// [`Performance::memory_usage_mb`] as the build can honour it: capped on the web, where the
@@ -904,6 +934,7 @@ impl Default for Performance {
             cache_tile_size: 8192,
             use_gpu: true,
             rendering_mode: None,
+            performance_mode: None,
             gpu_backend: GpuBackend::Auto,
             gpu_adapter: String::new(),
             low_resolution_previews: true,

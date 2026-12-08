@@ -348,6 +348,7 @@ fn handle_escape_and_view_keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let esc_taken = crate::canvas::tools::in_gesture(app)
         || crate::direct_select::editing(app)
         || app.ui.text_edit.is_some()
+        || app.session.active_index().is_some_and(|i| crate::live_projection_text::typing(ctx, i))
         || app.ui.palette.open
         || app.ui.canvas_tool_menu.is_some()
         || app.ui.brush_picker.is_some()

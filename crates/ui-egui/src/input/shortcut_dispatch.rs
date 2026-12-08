@@ -740,8 +740,15 @@ pub(crate) fn run_fired(app: &mut PhotocraftApp, ctx: &egui::Context, fired: &[F
         app.commands_run += 1;
         ctx.request_repaint();
     }
+    // Projection Edition: text typed in the projection view's own field (`live_projection_text`) is typing, as a
+    // type edit on the flat canvas is: its keys without ⌘/Ctrl (tool letters, Space) run no shortcut. The runtime
+    // doesn't see that field as a text owner, and a tool letter's spring took the field away mid-word.
+    let projection_typing = app.session.active_index().is_some_and(|i| crate::live_projection_text::typing(ctx, i));
     for f in fired {
         if f.target.is_some() || held_by_perspective_crop(app, f) {
+            continue;
+        }
+        if projection_typing && f.source == FireSource::Key && !(f.mods.cmd || f.mods.ctrl) {
             continue;
         }
         // The chrome toggles come back as the framework's command; the canvas runs its view commands itself.

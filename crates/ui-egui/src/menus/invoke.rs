@@ -176,6 +176,10 @@ fn invoke_early_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str,
         crate::paint_mouse::sync_tool_brush(app);
         return Some(Ok(json!({"tool": tool})));
     }
+    // Projection Edition: Paste and Free Transform in View › Equirectangular Live Projection.
+    if let Some(r) = crate::live_projection_xform::intercept(app, ctx, id, params) {
+        return Some(r);
+    }
     if id == "layer.frame.convert" && params.as_object().is_none_or(|o| o.is_empty()) {
         return Some(frame_convert_dialog(app, id));
     }
@@ -463,6 +467,11 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
     if let Some(result) = crate::smart_svg_ui::intercept(app, id, &params) {
         return result;
     }
+    // PhotoCraft VFX: 16 / 8 Bits/Channel on a 32-bit document opens the depth dialog first;
+    // explicit params (CLI, MCP, Actions) run the engine directly.
+    if crate::depth_ui::fronts(app, id) && params.as_object().is_none_or(|o| o.is_empty()) {
+        return crate::depth_ui::open(app, id).map(dialog_reply).ok_or_else(|| "no document open".to_string());
+    }
     if id == "layer.selectUnderCursor" {
         return select_layer_under_cursor(app, ctx);
     }
@@ -489,6 +498,10 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
     }
     if let Some(result) = invoke_view_command(app, ctx, id, &params) {
         return result;
+    }
+    // PhotoCraft VFX: Image › Input Colour Space… opens its dialog; explicit params run the engine directly.
+    if id == crate::input_space_ui::COMMAND && params.as_object().is_none_or(|o| o.is_empty()) {
+        return crate::input_space_ui::open(app).map(dialog_reply);
     }
     match id {
         "edit.search" => {
@@ -707,6 +720,7 @@ fn invoke_export_command(app: &mut PhotocraftApp, id: &str, params: &Value) -> R
     let result = match id {
         "file.export.exportAs" => Some(Ok(json!({"dialog": crate::export_dialog::open(app)?.value()}))),
         "file.export.quickExportAsPng" => Some(crate::export_dialog::quick_export_png(app)),
+        crate::exr_export_ui::COMMAND => Some(crate::exr_export_ui::open(app).map(dialog_reply).ok_or_else(|| "no document open".to_string())),
         "file.export.shareJpg" => Some(crate::export_dialog::share(app)),
         "file.export.renderVideo" if params.get("dir").is_none() => {
             #[cfg(target_arch = "wasm32")]

@@ -68,8 +68,8 @@ pub fn patched(current: &LayerFilter, v: &Value) -> Result<LayerFilter, String> 
     }
     if let Some(mode) = o.get("mode") {
         let name = mode.as_str().ok_or("layerFilter.mode must be a blend mode name")?;
-        let m = photocraft_engine::commands::parse_blend(name).filter(|m| BlendMode::LAYER_MODES.contains(m)).ok_or_else(|| {
-            let modes: Vec<&str> = BlendMode::LAYER_MODES.iter().map(|m| m.label()).collect();
+        let m = photocraft_engine::commands::parse_blend(name).filter(|m| m.is_menu_mode()).ok_or_else(|| {
+            let modes: Vec<&str> = BlendMode::menu_modes().map(|m| m.label()).collect();
             format!("layerFilter.mode: `{name}` is not a layer blend mode the filter lists (modes: {})", modes.join(", "))
         })?;
         f.mode = m.key().to_string();

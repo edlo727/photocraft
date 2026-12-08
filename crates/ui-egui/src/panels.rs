@@ -67,6 +67,8 @@ pub(crate) mod region_versions;
 pub(crate) mod registry;
 pub mod smart_ui;
 pub(crate) mod status_bar;
+// PhotoCraft VFX: the OCIO viewer / viewer channel bar above the status bar.
+pub(crate) mod viewer_bar;
 pub mod swatches_ui;
 pub(super) mod timeline_ui;
 pub(crate) mod title_bar;

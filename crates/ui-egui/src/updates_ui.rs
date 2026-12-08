@@ -17,6 +17,11 @@ pub(crate) struct Runtime {
     outcome_announced: bool,
 }
 
+/// Whether this build checks for and installs PhotoCraft updates. Off in the Projection Edition:
+/// upstream's releases would replace it with plain PhotoCraft (tests keep the checker).
+#[cfg(not(target_arch = "wasm32"))]
+const PROJECTION_EDITION_UPDATES: bool = cfg!(test);
+
 #[cfg(not(target_arch = "wasm32"))]
 fn stable_updater<T>(identity: crate::os_window::LaunchIdentity, make: impl FnOnce() -> T) -> Option<T> {
     crate::os_window::stable_services_for(identity).then(make)
@@ -26,9 +31,16 @@ impl Default for Runtime {
     fn default() -> Self {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
-            updater: stable_updater(crate::os_window::identity(), || {
-                craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION)
-            }),
+            // Projection Edition (Ed's build): no update checker, so no startup check, no network
+            // release lookup and no prompt to install upstream PhotoCraft over this edition. Tests
+            // keep it so upstream's updater tests still run.
+            updater: if PROJECTION_EDITION_UPDATES {
+                stable_updater(crate::os_window::identity(), || {
+                    craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION)
+                })
+            } else {
+                None
+            },
             #[cfg(not(target_arch = "wasm32"))]
             result_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -40,7 +52,11 @@ impl Default for Runtime {
 /// Help ▸ Check for Updates: starts a check whose outcome the result window shows.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check(app: &mut PhotocraftApp, _ctx: &egui::Context, _params: Value) -> Result<Value, String> {
-    let updater = app.updates_rt.updater.as_mut().ok_or("Nightly updates are managed by ArtCraft Launcher")?;
+    let updater = app.updates_rt.updater.as_mut().ok_or(if PROJECTION_EDITION_UPDATES {
+        "Nightly updates are managed by ArtCraft Launcher"
+    } else {
+        "Update checks are off in the Projection Edition"
+    })?;
     updater.check_now();
     app.ui.updates_open = true;
     Ok(serde_json::json!({"status": "checking"}))

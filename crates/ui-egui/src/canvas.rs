@@ -190,6 +190,10 @@ pub fn canvas_view(
     let on_screen = ctx.layer_transform_to_global(ui.layer_id()).map_or(rect, |to_screen| to_screen * rect);
     craft::ui::runtime::pointer::follows_pointer(&ctx, on_screen);
     let idx = host.idx;
+    // A projection stroke written in the background lands once it is done (or once the projection is off).
+    if primary {
+        crate::live_projection::finish_commit(app, false);
+    }
     // The primary canvas keeps its view in `app.ui.views`: the pass starts from the stored view and stores the one it
     // ends with, unless something stored another view while the pass ran (a tool's commit that moved it), which then
     // stands; view commands asked of it meanwhile are kept for the next pass.
@@ -220,7 +224,8 @@ pub fn canvas_view(
     }
     let flip = app.ui.view.flip_horizontal;
     let pass = document_display::CanvasPass { ctx: &ctx, host, doc: &doc, output, rect, ppp, flip, aspect };
-    let shown = document_display::show(app, ui, &mut view, &pass);
+    // Projection Edition: View › Equirectangular Live Projection draws the document and runs its tools itself.
+    let shown = if view.projection.is_some() { crate::live_projection::show(app, ui, &mut view, &pass) } else { document_display::show(app, ui, &mut view, &pass) };
     canvas_tool_menu::run(ui, app, &shown.output, &shown.response, shown.guides.as_ref(), shown.overlay_context);
     // A press on the canvas while a tool letter is held makes that tool temporary (#2672).
     if active && !app.dialog_open() && matches!(shown.output.press.phase, PressPhase::Down { .. }) {
@@ -240,6 +245,18 @@ pub fn canvas_view(
         app.ui.views[idx] = next;
     }
     (view, shown.output)
+}
+
+/// Projection Edition: brings document `idx` up to date in the GPU canvas where the live projection view looks
+/// (`seen`, document pixels) and returns its display transform and 32-bit preview for the view's
+/// `gpu_canvas::ViewParams`; `None` without a GPU canvas or over its budget.
+pub(crate) fn projection_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, seen: photocraft_geom::Rect, output: Option<u32>) -> Option<(u8, Option<[f32; 2]>)> {
+    if !textures::ensure_gpu(app, ctx, idx, seen, None) {
+        return None;
+    }
+    let doc = app.session.documents().get(idx).map(|st| std::sync::Arc::clone(&st.doc))?;
+    let display = display::sync_display_lut(app, &doc, doc.id.0, output);
+    Some((display, display::hdr_preview(app, &doc)))
 }
 
 #[cfg(test)]

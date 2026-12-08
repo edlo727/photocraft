@@ -62,6 +62,7 @@ fn open_exr_parts(s: &mut Session, p: &Value) -> Result<Value> {
     if entries > 1 {
         r.document.file_encoding.source_images = Some(u32::try_from(entries).unwrap_or(u32::MAX));
     }
+    crate::file_cmds::prepare_opened(s, &path, &mut r.document);
     let (i, color) = s.open_document(r.document, Some(path.clone()));
     crate::file_cmds::remember_batch_open(s);
     super::file_cmds::batch_open_notice(s, &path, &r.warnings, &color);

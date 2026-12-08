@@ -263,6 +263,9 @@ pub fn import(name: &str, bytes: &[u8], sel: &Selection) -> Result<ImportResult,
     doc.layers = layers.into();
     // OpenEXR holds linear, scene-referred values: tag them linear sRGB, as File › Open does.
     doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
+    if f16_seen {
+        doc.file_encoding.exr_half = Some(true);
+    }
     Ok(ImportResult { document: doc, warnings, source_read_only: false, preview_only: false })
 }
 

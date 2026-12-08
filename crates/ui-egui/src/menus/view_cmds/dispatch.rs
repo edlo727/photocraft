@@ -9,7 +9,7 @@ use super::screen_mode_names;
 use super::{LANGUAGE, PIXEL_ASPECTS, PhotocraftApp, SCREEN_MODES, Show, SnapTo, Value, json};
 
 /// The ids `panel_docking::command` runs for Window › panels and the Type menu's Character and Paragraph.
-const PANEL_IDS: [&str; 27] = [
+const PANEL_IDS: [&str; 28] = [
     "window.panel.layerComps",
     "window.panel.layers",
     "window.panel.history",
@@ -23,6 +23,7 @@ const PANEL_IDS: [&str; 27] = [
     "window.panel.paragraph",
     "window.panel.info",
     "window.panel.histogram",
+    "window.panel.spherical",
     "window.panel.swatches",
     "window.panel.adjustments",
     "window.panel.gradients",
@@ -53,6 +54,9 @@ fn is_options_bar(id: &str) -> bool {
 
 /// Ids handled here (live menu items).
 pub fn handles(id: &str) -> bool {
+    if crate::live_projection::menu_handles(id) {
+        return true;
+    }
     if let Some(k) = id.strip_prefix("view.show.") {
         return show_slot(&mut Show::default(), k).is_some() || k == "all";
     }
@@ -97,6 +101,9 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
 pub(super) fn is_enabled_with_engine(app: &PhotocraftApp, id: &str, engine_enabled: impl FnOnce() -> bool) -> Option<bool> {
     if !handles(id) && !wraps(id) {
         return None;
+    }
+    if let Some(on) = crate::live_projection::menu_enabled(app, id) {
+        return Some(on);
     }
     let doc = app.session.active().is_some();
     Some(match id {
@@ -185,6 +192,9 @@ pub fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
         return Some(crate::panel_docking::toggle_panel(id).is_some_and(|panel| crate::panel_docking::window_menu_checked(app, panel)));
     }
     if let Some(c) = type_checked(app, id) {
+        return Some(c);
+    }
+    if let Some(c) = crate::live_projection::menu_checked(app, id) {
         return Some(c);
     }
     Some(match id {
@@ -329,6 +339,9 @@ fn flag_param(p: &Value, cur: bool) -> bool {
 }
 
 fn run(app: &mut PhotocraftApp, id: &str, p: &Value) -> Result<Value, String> {
+    if let Some(result) = crate::live_projection::menu_run(app, id, p) {
+        return result;
+    }
     if id == "view.rotateView" {
         return rotate_command(app, p);
     }

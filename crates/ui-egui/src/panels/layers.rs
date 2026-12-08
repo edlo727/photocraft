@@ -11,8 +11,10 @@ use super::{BlendMode, LayerId, PhotocraftApp};
 /// The Layers panel's blend modes: Photoshop's, plus the layer's own Paint.NET mode when it has one
 /// (an imported `.pdn`), so the menu matches Photoshop's for every other layer.
 pub(crate) fn blend_options(groups: bool, current: BlendMode) -> Vec<(BlendMode, &'static str)> {
-    let own = Some(current).filter(|m| !m.has_psd_equivalent());
-    std::iter::once(BlendMode::PassThrough).filter(|_| groups).chain(BlendMode::LAYER_MODES).chain(own).map(|m| (m, m.label())).collect()
+    // PhotoCraft VFX 0.7: the Nuke Merge operations follow Photoshop's while the panel's "Nuke blend
+    // modes" switch is on ([`BlendMode::menu_modes`]); a layer's own unlisted mode is still shown.
+    let own = Some(current).filter(|m| *m != BlendMode::PassThrough && !m.is_menu_mode());
+    std::iter::once(BlendMode::PassThrough).filter(|_| groups).chain(BlendMode::menu_modes()).chain(own).map(|m| (m, m.label())).collect()
 }
 
 pub(super) fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
@@ -96,6 +98,19 @@ pub(super) fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         None => app.reorder_preview = None,
     }
     super::layers_events::apply_layers_events(app, &ctx, out.events);
+    nuke_blend_modes(app, ui);
+}
+
+/// "Nuke blend modes" (PhotoCraft VFX 0.7): the Nuke Merge operations join Photoshop's in every
+/// blend menu. A layer keeps its mode either way, so documents look the same with it on or off.
+fn nuke_blend_modes(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let mut nuke = photocraft_color::blend::nuke_modes_in_menus();
+    let r = ui.checkbox(&mut nuke, tl!("Nuke blend modes")).on_hover_text(tl!(
+        "List Nuke's Merge operations (multiply, plus, hypot, average…) after Photoshop's blend modes. Off: Photoshop's only. Layers keep their mode either way."
+    ));
+    if r.changed() {
+        crate::layers_panel_ui::set_nuke_blend_modes(app, nuke);
+    }
 }
 
 /// A Layers panel with no document, selection or rows.

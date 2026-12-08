@@ -12,6 +12,10 @@ use photocraft_engine::Session;
 use photocraft_engine::color_cmds::ColorExt;
 use serde_json::json;
 
+/// Photoshop's default. The test tracks the constant so the setting and the compositor cannot
+/// drift apart again (32-bit documents skip the gamma in `composite::text_gamma`, not here).
+const DEFAULT: f32 = photocraft_compose::psblend::TEXT_GAMMA;
+
 #[test]
 fn blend_text_gamma_setting() {
     let _process = crate::lock(&crate::PROCESS);
@@ -45,7 +49,7 @@ fn blend_text_gamma_setting() {
     assert_eq!(photocraft_compose::psblend::text_gamma(), 1.0);
     assert!(in_sync(&s));
     s.execute("prefs.reset", json!({"path": "colorSettings.blendTextGamma"})).unwrap();
-    assert!((photocraft_compose::psblend::text_gamma() - 1.45).abs() < 1e-6);
+    assert!((photocraft_compose::psblend::text_gamma() - DEFAULT).abs() < 1e-6);
     assert!(in_sync(&s));
     for reset in [json!({"path": "colorSettings"}), json!({})] {
         s.execute("edit.colorSettings", json!({"blendTextGamma": 1.8, "blendTextGammaOn": false})).unwrap();

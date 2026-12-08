@@ -149,6 +149,9 @@ fn composite_area(
                     continue;
                 }
                 let o = match mode {
+                    // 32-bit float keeps values above 1 (fork: Nuke/HDR maths, composite_for).
+                    FillMode::Blend(m) if fmt.sample == photocraft_color::SampleType::F32 && lock_transparency => blend::composite_atop_for(fmt.sample, m, d, color(x, y), k),
+                    FillMode::Blend(m) if fmt.sample == photocraft_color::SampleType::F32 => blend::composite_for(fmt.sample, m, d, color(x, y), k),
                     FillMode::Blend(m) => blend_pixel(m, d, color(x, y), k, lock_transparency),
                     // Locked transparency keeps the alpha, so Clear leaves the pixel as it is.
                     FillMode::Clear if lock_transparency => d,
@@ -216,6 +219,36 @@ pub fn paint_gradient(
     selection: Option<&Surface>,
     lock_transparency: bool,
 ) {
+    paint_gradient_by(
+        s,
+        area,
+        // Sampled one pixel up and left of the pixel centre, where the reference application samples (#12018).
+        |x, y| tool_gradient_t(shape, from, to, x as f32 - 0.5, y as f32 - 0.5),
+        stops,
+        reverse,
+        opacity,
+        mode,
+        dither,
+        selection,
+        lock_transparency,
+    );
+}
+
+/// [`paint_gradient`] with the gradient position `t(x, y)` (0..=1) given per pixel: the live
+/// projection's Gradient measures it on the sphere so it covers the whole latlong.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_gradient_by(
+    s: &mut Surface,
+    area: Rect,
+    t_at: impl Fn(i32, i32) -> f32 + Sync,
+    stops: &[(f32, [f32; 4])],
+    reverse: bool,
+    opacity: f32,
+    mode: FillMode,
+    dither: bool,
+    selection: Option<&Surface>,
+    lock_transparency: bool,
+) {
     // 16-bit RGB and Grayscale get no dither noise: the reference's dither on and off give the
     // same smooth ramp there (#17544). Other 16-bit models (CMYK, Lab) weren't measured and keep
     // the noise, as do 8 and 32 bit.
@@ -233,8 +266,7 @@ pub fn paint_gradient(
         mode,
         |x, y| opacity * selection.map_or(1.0, |m| m.sample_channel(x, y, 0)),
         |x, y| {
-            // Sampled one pixel up and left of the pixel centre, where the reference application samples (#12018).
-            let t = tool_gradient_t(shape, from, to, x as f32 - 0.5, y as f32 - 0.5);
+            let t = t_at(x, y).clamp(0.0, 1.0);
             let mut c = sample_stops(stops, if reverse { 1.0 - t } else { t });
             if dither {
                 // One quantisation step of monochromatic noise breaks 8-bit banding without speckle.

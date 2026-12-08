@@ -79,11 +79,12 @@ pub use paths::STROKE_PATH_TOOLS;
 pub use paths::is_work;
 pub use paths::path_mut;
 use paths::{
-    clipping_path_clear, clipping_path_set, path_delete, path_fill, path_rename, path_set, path_stroke, path_to_selection, path_to_selection_with_mode,
+    clipping_path_clear, clipping_path_set, path_delete, path_fill, path_rename, path_stroke, path_to_selection, path_to_selection_with_mode,
     path_transform, paths_list, resolve_path, select_to_work_path,
 };
 pub use shape::bake_path;
 pub use shape::with_shape;
+pub use paths::path_set;
 use shape::{
     can_paste_shape_fill, can_paste_shape_stroke, combine_shapes, copy_shape_fill, copy_shape_stroke, has_shape_fill, has_shape_stroke, merge_components,
     paste_shape_fill, paste_shape_stroke, path_to_shape, selection_to_shape, shape_create, shape_edit, shape_info, shape_rasterize,
@@ -212,7 +213,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Make Selection from Path",
             menu: &[],
             shortcut: Some("Cmd+Enter"),
-            params: r##"{"name":str|"work"|"layer"="work","feather":px=0,"antiAlias":bool=true,"mode":"replace|add|subtract|intersect"="replace"}"##,
+            params: r##"{"name":str|"work"|"layer"="work","feather":px=0,"antiAlias":bool=true,"mode":"replace|add|subtract|intersect"="replace","wrap":bool=false (Live Projection: the path also wraps across the latlong seam)}"##,
             enabled: has_doc,
             run: path_to_selection,
             journal: true,
@@ -264,7 +265,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "path.fill",
             "Fill Path",
             [],
-            r##"{"name":str|"work"|"layer"="work","layer":id? (pixel layer, default active),"color":"#rrggbb"=foreground,"opacity":0..100=100,"mode":"normal|multiply|…"="normal","feather":px=0,"antiAlias":bool=true}"##,
+            r##"{"name":str|"work"|"layer"="work","layer":id? (pixel layer, default active),"color":"#rrggbb"=foreground,"opacity":0..100=100,"mode":"normal|multiply|…"="normal","feather":px=0,"antiAlias":bool=true,"wrap":bool=false (Live Projection: the path also wraps across the latlong seam)}"##,
             has_layer,
             path_fill
         ),

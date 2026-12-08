@@ -94,8 +94,21 @@ const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
 /// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
-const VIEW_UNIFORM_SIZE: u64 = 128;
-const VIEW_FLOATS: usize = 32;
+/// Projection Edition, View › Float Display for Large Documents: high-bit documents over [`F16_BUDGET_PX`] get the
+/// `Rgba16Float` canvas too (a 20k × 10k latlong takes about 2.1 GB of GPU memory with mips), so big 32-bit HDR
+/// panoramas don't band or clip at 8 bits. Only the 100 MP cap is lifted: the canvas still has to fit the GPU memory
+/// budget (Preferences › Performance), else it stays `Rgba8Unorm`.
+static FLOAT_LARGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets [`FLOAT_LARGE`]; returns whether it changed.
+pub fn set_float_large(on: bool) -> bool {
+    FLOAT_LARGE.swap(on, Ordering::Relaxed) != on
+}
+// Projection Edition / PhotoCraft VFX: 16 more floats (`i`–`k`, the live projection camera and
+// the Level Panorama turn) and 16 for Window › Spherical's rotated latlong, mirror and roll
+// (`l`–`o`).
+const VIEW_UNIFORM_SIZE: u64 = 240;
+const VIEW_FLOATS: usize = 60;
 const TILE_UNIFORM_SIZE: u64 = 32;
 
 /// Whether this view can use the GPU canvas. Flip and non-square pixel aspect correction are
@@ -129,6 +142,28 @@ pub struct ViewParams {
     /// before the display LUT; `None` when off. The display LUT must then leave it out
     /// (`ColorState::gpu_canvas_lut`).
     pub hdr: Option<[f32; 2]>,
+    /// Projection Edition, View › Equirectangular Live Projection: the view shows the latlong
+    /// document through a perspective camera, or as a rotated latlong (Window › Spherical)
+    /// (live_projection.rs). `zoom`, `center` and `rotation` are then unused.
+    pub projection: Option<ProjectionParams>,
+    /// View › Level Panorama preview: the unit quaternion `[x, y, z, w]` the projection view looks
+    /// up the latlong through (live_projection_level.rs).
+    pub projection_rot: Option<[f32; 4]>,
+}
+
+/// How [`ViewParams::projection`] shows the latlong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectionParams {
+    /// The perspective camera: `[yaw, pitch, vertical fov]` in degrees.
+    pub camera: [f32; 3],
+    /// A rotated latlong instead (`engine::equirect::ViewProjection::latlong`): the rotation
+    /// (row-major; a shown direction `d` looks along `rot · d`) and the drawn panorama's
+    /// `[x, y, w, h]` in points from the canvas rect's top-left corner.
+    pub latlong: Option<([[f32; 3]; 3], [f32; 4])>,
+    /// The perspective view mirrored left to right (`ViewProjection::mirrored`).
+    pub mirror: bool,
+    /// The perspective view turned about its view direction, degrees (`ViewProjection::rolled`).
+    pub roll: f32,
 }
 
 /// When high-bit documents get an `Rgba16Float` canvas texture.
@@ -376,7 +411,7 @@ impl GpuCanvas {
             // Within the canvas budget too: a 16-bit canvas a small card can't hold as floats
             // stays on the GPU as `Rgba8Unorm` rather than falling back to the CPU canvas.
             HighPolicy::Budget => {
-                px <= F16_BUDGET_PX && canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed)
+                (px <= F16_BUDGET_PX || FLOAT_LARGE.load(Ordering::Relaxed)) && canvas_texture_bytes(size, self.tile, texel_bytes(FORMAT_HIGH)) <= self.canvas_budget.load(Ordering::Relaxed)
             }
             HighPolicy::Always => true,
         };

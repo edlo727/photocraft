@@ -917,6 +917,7 @@ fn main() -> eframe::Result {
                 app.services.tablet_poll = Some(poll);
             }
             app.services.right_button_down = tablet::right_button_service();
+            app.services.barrel_presses = tablet::barrel_presses_service(&cc.egui_ctx, &app.stylus.feed);
             app.services.pen_end = tablet::pen_end_service();
             // Paths on the command line (Linux/Windows file associations, `photocraft a.psd`).
             app.open_paths(&files);

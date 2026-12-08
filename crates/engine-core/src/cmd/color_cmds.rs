@@ -419,6 +419,12 @@ pub struct ColorState {
     pub(crate) display: crate::display_color::DisplayCaches,
     /// View › 32-bit Preview Options per document.
     pub hdr: HashMap<DocId, crate::proof_sim::HdrPreview>,
+    /// View › Viewer Channel per document (Nuke-style viewer channel isolation; display only).
+    pub viewer_channel: HashMap<DocId, crate::proof_sim::ViewerChannel>,
+    /// View › OCIO Viewer per document (display only).
+    pub ocio_viewer: HashMap<DocId, crate::ocio_viewer::OcioViewer>,
+    /// Viewer LUT files used this session, newest first (the viewer bar's LUT menu).
+    pub recent_luts: Vec<String>,
 }
 
 impl ColorState {
@@ -549,11 +555,13 @@ impl ColorState {
                 // Compared by colour, not bytes: Photoshop's sRGB IEC61966-2.1 is our working sRGB.
                 let mismatch = !emb.same_colors(&working);
                 let base = json!({"embedded": emb.description, "working": working.description, "mismatch": mismatch, "policy": policy.id()});
-                // 32-bit linear images (EXR/HDR are tagged linear sRGB or linear gray on import)
-                // stay linear, as Photoshop keeps 32-bit documents in a linear version of the
-                // working space.
-                let linear_hdr =
-                    doc.depth == SampleType::F32 && (emb.same_colors(Builtin::LinearSrgb.profile()) || emb.same_colors(craft_cms::builtin::linear_gray()));
+                // 32-bit linear images (EXR/HDR are tagged linear sRGB or linear gray on import,
+                // ACEScg with File Handling's ACEScg options) stay linear, as Photoshop keeps
+                // 32-bit documents in a linear version of the working space.
+                let linear_hdr = doc.depth == SampleType::F32
+                    && (emb.same_colors(Builtin::LinearSrgb.profile())
+                        || emb.same_colors(Builtin::AcesCg.profile())
+                        || emb.same_colors(craft_cms::builtin::linear_gray()));
                 if !mismatch || linear_hdr {
                     return merge(base, json!({"action": "kept"}));
                 }
@@ -601,8 +609,10 @@ impl ColorState {
         let embedded = embedded_profile(doc);
         match embedded {
             Some(emb) => {
-                let linear_hdr =
-                    doc.depth == SampleType::F32 && (emb.same_colors(Builtin::LinearSrgb.profile()) || emb.same_colors(craft_cms::builtin::linear_gray()));
+                let linear_hdr = doc.depth == SampleType::F32
+                    && (emb.same_colors(Builtin::LinearSrgb.profile())
+                        || emb.same_colors(Builtin::AcesCg.profile())
+                        || emb.same_colors(craft_cms::builtin::linear_gray()));
                 if !self.settings.ask_on_mismatch || emb.same_colors(&working) || linear_hdr {
                     return None;
                 }
@@ -1779,6 +1789,20 @@ fn color_settings(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     validate_settings(&next).map_err(|msg| EngineError::BadParams { cmd: cmd.into(), msg })?;
+    // The OpenColorIO config (stored with the file-handling preferences, read by the OCIO
+    // viewer and the OCIO Colorspace adjustment): a config.ocio path or an ocio:// URI, empty
+    // for `$OCIO`, else OCIO's built-in ACES config. One that doesn't load is refused.
+    let ocio = match p.get("ocioConfig") {
+        Some(Value::String(v)) => Some(v.trim().to_string()),
+        Some(Value::Null) => Some(String::new()),
+        Some(_) => return Err(EngineError::BadParams { cmd: cmd.into(), msg: "`ocioConfig` must be a path, an ocio:// URI or empty".into() }),
+        None if p.get("reset").and_then(Value::as_bool) == Some(true) => Some(String::new()),
+        None => None,
+    };
+    if let Some(path) = ocio.filter(|v| *v != s.prefs().file_handling.ocio_config) {
+        crate::ocio_viewer::sync_config(&path).map_err(|e| EngineError::BadParams { cmd: cmd.into(), msg: format!("the OCIO config didn't load: {e}") })?;
+        s.edit_prefs(|pr| pr.file_handling.ocio_config = path);
+    }
     if next != s.color().settings {
         photocraft_compose::psblend::set_text_gamma(next.text_gamma());
         photocraft_compose::multichannel::set_spot_dot_gain(next.spot_dot_gain);
@@ -1796,7 +1820,25 @@ fn color_settings(s: &mut Session, p: &Value) -> Result<Value> {
         "monitorDetected": !s.color().displays.is_empty(),
         "monitorStatus": s.color().monitor_status(),
         "displays": s.color().display_statuses(),
+        "ocioConfig": s.prefs().file_handling.ocio_config,
+        "ocio": ocio_status(&s.prefs().file_handling.ocio_config),
     }))
+}
+
+/// Which OpenColorIO config is in use for `path` (the preference), for Color Settings: where it
+/// comes from and its name, or why it didn't load.
+pub fn ocio_status(path: &str) -> String {
+    let source = if !path.trim().is_empty() {
+        path.trim().to_string()
+    } else if std::env::var_os("OCIO").is_some_and(|v| !v.is_empty()) {
+        "$OCIO".to_string()
+    } else {
+        "built-in ACES config".to_string()
+    };
+    match crate::ocio_viewer::sync_config(path) {
+        Ok(cfg) => format!("OCIO config: {} ({source})", cfg.name()),
+        Err(e) => format!("OCIO config: {source} didn't load: {e}"),
+    }
 }
 
 /// Resolve an embedded-profile mismatch reported when opening (the "Embedded Profile
@@ -1897,7 +1939,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "edit.colorSettings",
             "Color Settings…",
             ["Edit"],
-            r##"{"preset":"Custom|Europe General Purpose 3|Europe Prepress 3|Europe Web/Internet 2|Monitor Color|Japan Color for Newspaper|Japan General Purpose 2|Japan Magazine Advertisement Color|Japan Prepress 2|Japan Web/Internet|North America General Purpose 2|North America Newspaper|North America Prepress 2|North America Web/Internet","workingRgb":"srgb|display-p3|adobe-rgb-compat|prophoto-compat|linear-srgb|rec2020","workingCmyk":"coated-cmyk|coated-fogra39","workingGray":"dot-gain-20-compat|sgray|gray-gamma-2.2","policyRgb":"preserve|convert|off","policyCmyk":"preserve|convert|off","policyGray":"preserve|convert|off","askOnMismatch":bool=true,"askOnPaste":bool=true,"askOnMissing":bool=false,"intent":"relative|perceptual|saturation|absolute","blendTextGamma":1.0..3.0|bool=1.45,"blendTextGammaOn":bool=true,"spotDotGain":0..49=20,"bpc":bool=true,"dither":bool=true,"monitorProfile":"auto|srgb|display-p3|adobe-rgb-compat|prophoto-compat|rec2020","reset":bool=false} (preset = the Settings menu: a named setup sets the working spaces, policies, Ask boxes and intent, Black Point Compensation and Dither on and Blend Text Colors Using Gamma 1.45, then the other params change those values; the reply's `preset` is that name while the values still match it, else Custom, as after any change made without `preset`; spotDotGain = the Spot working space: the dot gain, in % at a 50 % dot, that spot channel previews add, as Photoshop's Spot menu (Dot Gain 10–30 %, or a custom value); working spaces and the monitor profile also accept .icc paths, including profiles copied into the app's Profiles folder by edit.importProfile; monitor `auto` = the main display's profile when the platform provides it, else sRGB; the reply's `monitorStatus` says which profile is in use and why: source auto|manual|fallback, reason)"##,
+            r##"{"preset":"Custom|Europe General Purpose 3|Europe Prepress 3|Europe Web/Internet 2|Monitor Color|Japan Color for Newspaper|Japan General Purpose 2|Japan Magazine Advertisement Color|Japan Prepress 2|Japan Web/Internet|North America General Purpose 2|North America Newspaper|North America Prepress 2|North America Web/Internet","ocioConfig":text,"workingRgb":"srgb|display-p3|adobe-rgb-compat|prophoto-compat|linear-srgb|rec2020","workingCmyk":"coated-cmyk|coated-fogra39","workingGray":"dot-gain-20-compat|sgray|gray-gamma-2.2","policyRgb":"preserve|convert|off","policyCmyk":"preserve|convert|off","policyGray":"preserve|convert|off","askOnMismatch":bool=true,"askOnPaste":bool=true,"askOnMissing":bool=false,"intent":"relative|perceptual|saturation|absolute","blendTextGamma":1.0..3.0|bool=1.45,"blendTextGammaOn":bool=true,"spotDotGain":0..49=20,"bpc":bool=true,"dither":bool=true,"monitorProfile":"auto|srgb|display-p3|adobe-rgb-compat|prophoto-compat|rec2020","reset":bool=false} (ocioConfig: the OpenColorIO config for the OCIO viewer and OCIO Colorspace, a config.ocio path or an ocio:// URI, empty for $OCIO else the built-in ACES config; preset = the Settings menu: a named setup sets the working spaces, policies, Ask boxes and intent, Black Point Compensation and Dither on and Blend Text Colors Using Gamma 1.45, then the other params change those values; the reply's `preset` is that name while the values still match it, else Custom, as after any change made without `preset`; spotDotGain = the Spot working space: the dot gain, in % at a 50 % dot, that spot channel previews add, as Photoshop's Spot menu (Dot Gain 10–30 %, or a custom value); working spaces and the monitor profile also accept .icc paths, including profiles copied into the app's Profiles folder by edit.importProfile; monitor `auto` = the main display's profile when the platform provides it, else sRGB; the reply's `monitorStatus` says which profile is in use and why: source auto|manual|fallback, reason)"##,
             always,
             color_settings,
             true,
@@ -2232,6 +2274,13 @@ mod settings_tests {
         assert!(s.execute("edit.colorSettings", json!({"workingRgb": "coated-cmyk"})).is_err());
         assert!(s.execute("edit.colorSettings", json!({"policyRgb": "sometimes"})).is_err());
         assert!(s.execute("edit.colorSettings", json!({"intent": "vivid"})).is_err());
+        // The OCIO config lives here too: one that doesn't load is refused and nothing changes.
+        assert!(s.execute("edit.colorSettings", json!({"ocioConfig": "/no/such/config.ocio"})).is_err());
+        assert_eq!(s.prefs().file_handling.ocio_config, "");
+        assert!(s.execute("edit.colorSettings", json!({"ocioConfig": 3})).is_err());
+        let r = s.execute("edit.colorSettings", json!({"ocioConfig": ""})).unwrap();
+        assert_eq!(r["ocioConfig"], "");
+        assert!(r["ocio"].as_str().is_some_and(|t| t.starts_with("OCIO config:")), "{r}");
         let r = s.execute("edit.colorSettings", json!({"workingRgb": "adobe-rgb-compat", "intent": "perceptual", "bpc": false})).unwrap();
         assert!(r["working"]["rgb"].as_str().unwrap().starts_with("Adobe RGB"));
         assert_eq!(s.color().settings.intent(), Intent::Perceptual);

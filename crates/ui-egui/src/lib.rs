@@ -143,6 +143,9 @@ pub use dialogs::color_picker_ui;
 pub use dialogs::color_range_ui;
 pub use dialogs::color_table_ui;
 pub use dialogs::count_group_name_ui;
+pub use dialogs::input_space_ui;
+pub use dialogs::depth_ui;
+pub use dialogs::exr_export_ui;
 pub use dialogs::credits;
 pub use dialogs::dds_options_ui;
 pub use dialogs::delete_group_alert;
@@ -194,9 +197,26 @@ pub use dialogs::wide_angle_ui;
 use input::alt_grab;
 use input::blend_keys;
 pub use input::hold_keys;
+// Projection Edition: View › Equirectangular Live Projection (parked during the 0.24 merge, ported
+// onto the craft UI framework in Phase B).
+pub mod float_display;
+pub mod live_projection;
+pub mod live_projection_level;
+pub mod live_projection_misc;
+pub mod live_projection_path;
+pub mod live_projection_select;
+#[cfg(test)]
+mod live_projection_tests;
+#[cfg(test)]
+mod type_keys_tests;
+pub mod live_projection_text;
+pub mod live_projection_xform;
 pub use input::nudge_bundle;
 use input::opacity_keys;
 pub use input::shortcut_dispatch;
+pub mod spherical_panel;
+pub(crate) mod spherical_coverage;
+pub(crate) mod spherical_widgets;
 pub use input::shortcuts;
 pub use input::spring_tools;
 pub use input::stylus;
@@ -256,7 +276,7 @@ pub use services::{
     AutomationServices, AutomationWriteFn, AutosaveFn, AutosaveResultsFn, CapsLockFn, ClipboardGetFn, ClipboardGetSvgFn, ClipboardSetFn, ClipboardUnreadableFn,
     CursorPosFn, DiscardAutosaveFn, ExportFn, ExportSettings, ExternalSvgEditor, ExternalSvgSession, ExternalVectorSave, ExternalVectorSource, FileStamp,
     FileStampFn, FormatChoices, ImportFn, Inbox, LoadTextFn, OpenExternalSvgFn, OpenUrlFn, OsEventsFn, PenEndFn, PhotoshopShortcutsFn, PlaceInbox,
-    PrimaryDownFn, RecoverFn, Recoverable, RightButtonDownFn, SameFileFn, SaveFileFn, SaveTextFn, SaveWindowFn, Services, SystemThemeFn, TabletPollFn,
+    PrimaryDownFn, RecoverFn, Recoverable, RightButtonDownFn, BarrelPressesFn, SameFileFn, SaveFileFn, SaveTextFn, SaveWindowFn, Services, SystemThemeFn, TabletPollFn,
     WindowFrameFn, WriteFn,
 };
 pub(crate) use services::{opaque_layer, saves_flat_in_place};
@@ -352,6 +372,19 @@ pub struct PhotocraftApp {
     /// (`canvas::tools`).
     pub(crate) canvas_tools: canvas::tools::CanvasTools,
     /// Brush/Eraser stroke being drawn, rendered by the engine (see `canvas::LiveStroke`).
+    /// Projection Edition, View › Equirectangular Live Projection (live_projection*.rs): the stroke
+    /// being drawn and its preview, a selection shape and the projected marching ants, a Move drag
+    /// or Free Transform, and the view last drawn: (document, width, height) in device px.
+    pub(crate) projection_live: Option<live_projection::Live>,
+    /// A released projection stroke being written on a worker thread (live_projection_commit.rs).
+    pub(crate) projection_commit: Option<live_projection::PendingCommit>,
+    /// Window › Spherical › Camera Coverage Map: the imported shot camera and its settings.
+    pub(crate) spherical_coverage: spherical_coverage::CoverageUi,
+    /// A selection shape being drawn in a projection view, and the projected marching ants.
+    pub(crate) projection_select: Option<live_projection_select::SelDrag>,
+    pub(crate) projection_ants: Option<live_projection_select::Ants>,
+    pub(crate) projection_xform: Option<live_projection_xform::Xform>,
+    pub(crate) projection_view_px: Option<(usize, f64, f64)>,
     live_stroke: Option<canvas::LiveStroke>,
     /// A live stroke just committed with its own pixels: the canvas caches that showed it
     /// refresh only what it drew after the step they showed (`canvas::damage_since`).

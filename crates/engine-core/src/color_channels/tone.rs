@@ -275,6 +275,7 @@ mod tests {
                 black: Vec::new(),
                 pencil: false,
                 space: ToneSpace::Lab,
+                lookup: Default::default(),
             },
         ];
         for (mi, mode) in [ColorMode::Rgb, ColorMode::Cmyk, ColorMode::Lab].into_iter().enumerate() {

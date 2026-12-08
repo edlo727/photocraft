@@ -119,6 +119,15 @@ impl SelectionOverlayColor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, PlainData)]
 #[serde(default)]
 pub struct ToolOptions {
+    /// Equirectangular Live Projection (Projection Edition): the brush Size is in document (equirect)
+    /// pixels at the view centre rather than view pixels, so a stroke covers the same image area at any field of view.
+    pub projection_brush_doc_px: bool,
+    /// View › Float Display for Large Documents (Projection Edition): 16/32-bit documents over
+    /// `gpu_canvas::F16_BUDGET_PX` (100 MP) also get the `Rgba16Float` canvas (`crate::float_display`).
+    pub float_display_large: bool,
+    /// Brush and Pencil › Intensity on a 32-bit document (PhotoCraft VFX 0.7): the paint colour
+    /// times 2^this (stops), above 1.0 for HDR glows and light passes.
+    pub hdr_intensity: f32,
     pub tolerance: f32,
     pub contiguous: bool,
     pub anti_alias: bool,
@@ -607,6 +616,9 @@ impl SampleAllLayers {
 impl Default for ToolOptions {
     fn default() -> Self {
         Self {
+            projection_brush_doc_px: false,
+            float_display_large: false,
+            hdr_intensity: 0.0,
             tolerance: 32.0,
             contiguous: true,
             anti_alias: true,

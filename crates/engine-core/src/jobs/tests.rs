@@ -1154,6 +1154,7 @@ fn every_job_terminal_path_drops_a_live_commit_stroke() {
         s.live_commit = Some(crate::state::LiveCommit {
             mixer: None,
             cmd: "paint.mixerBrush".into(),
+            base_doc: std::sync::Weak::new(),
             base,
             params: json!({"size": 4}),
             seed: Some(1),

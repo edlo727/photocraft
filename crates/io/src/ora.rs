@@ -125,7 +125,39 @@ pub(crate) fn krita_id(mode: BlendMode) -> Option<&'static str> {
         B::Reflect => "reflect",
         B::Glow => "glow",
         B::Negation => "negation",
-        B::Xor | B::PaintNetColorBurn | B::PaintNetColorDodge => return None,
+        // Paint.NET modes and Nuke Merge operations Krita has no composite op for: written as
+        // Normal and reported.
+        B::Xor
+        | B::PaintNetColorBurn
+        | B::PaintNetColorDodge
+        | B::NukeMin
+        | B::NukeMultiply
+        | B::NukeColorBurn
+        | B::NukeUnder
+        | B::NukeIn
+        | B::NukeMax
+        | B::NukeScreen
+        | B::NukeColorDodge
+        | B::NukePlus
+        | B::NukeOut
+        | B::NukeOverlay
+        | B::NukeSoftLight
+        | B::NukeHardLight
+        | B::NukeGeometric
+        | B::NukeHypot
+        | B::NukeMask
+        | B::NukeStencil
+        | B::NukeDifference
+        | B::NukeExclusion
+        | B::NukeMinus
+        | B::NukeDivide
+        | B::NukeMatte
+        | B::NukeAverage
+        | B::NukeConjointOver
+        | B::NukeDisjointOver
+        | B::NukeXor
+        | B::NukeFrom
+        | B::NukeAtop => return None,
     })
 }
 

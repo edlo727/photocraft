@@ -1065,6 +1065,10 @@ pub struct Document {
     /// How the document's lossy file was encoded (its JPEG quality, WebP lossy or lossless,
     /// PNG stereo pairing), so a save writes it back the same way rather than at fixed defaults.
     pub file_encoding: FileEncoding,
+    /// Window › Spherical's setup for a latlong document (the shot cameras of the Camera
+    /// Coverage Map, its crop, the spherical view), as JSON the app writes and reads back. Kept by
+    /// the native format only; it never affects pixels.
+    pub spherical: Option<Arc<str>>,
 }
 
 /// The encoder settings a document's file was opened or saved with: what File › Save and the
@@ -1087,6 +1091,10 @@ pub struct FileEncoding {
     /// side by side; saving a stereo PNG keeps this eye-order mark (#6063).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub png_stereo: Option<u8>,
+    /// OpenEXR opened from 16-bit half-float samples: `Some(true)`. The document works in 32-bit
+    /// float (half fits it exactly, as Nuke reads it), and saving it as EXR writes half again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr_half: Option<bool>,
     /// How many images (frames, pages, parts, icon sizes) the file held when it held more than
     /// the one the document was opened from; `u32::MAX` when the count is unknown. File › Save
     /// then goes through Save As rather than writing one image over all of them (#5733). Kept in
@@ -1141,6 +1149,7 @@ impl Document {
             variables: Variables::default(),
             timeline: None,
             file_encoding: FileEncoding::default(),
+            spherical: None,
         }
     }
 

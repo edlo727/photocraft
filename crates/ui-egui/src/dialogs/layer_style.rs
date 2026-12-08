@@ -655,15 +655,17 @@ fn specs(keys: &HashMap<String, String>, user: &Map<String, Value>, light: f32) 
 /// The blend modes of the dialog's selects: Photoshop's, plus the layer's own Paint.NET mode when
 /// it has one (an imported .pdn).
 fn blend_modes(layer: &Layer) -> Vec<Entry<String>> {
-    let own = photocraft_color::BlendMode::PAINT_NET_MODES.into_iter().find(|m| m.label() == layer.blend.label());
+    // PhotoCraft VFX 0.7: Nuke Merge operations too while the Layers panel lists them; a mode the menu
+    // doesn't list (Paint.NET, or Nuke while hidden) shows as the layer's own.
+    let own = photocraft_color::BlendMode::all_modes().find(|m| !m.is_menu_mode() && m.label() == layer.blend.label());
     let modes: Vec<_> =
-        photocraft_color::BlendMode::LAYER_MODES.into_iter().chain(own).map(|mode| crate::panels::blend_entry(mode.label().to_string(), mode)).collect();
+        photocraft_color::BlendMode::menu_modes().chain(own).map(|mode| crate::panels::blend_entry(mode.label().to_string(), mode)).collect();
     blend_entries(&modes, |mode| Label::from(tl!(mode.key.as_str()).to_string()))
 }
 
 /// English blend-mode name to the app's key: PhotoCraft keys modes by their label.
 fn blend_keys() -> HashMap<String, String> {
-    photocraft_color::BlendMode::LAYER_MODES.into_iter().map(|m| (m.label().to_string(), m.label().to_string())).collect()
+    photocraft_color::BlendMode::LAYER_MODES.into_iter().chain(photocraft_color::BlendMode::NUKE_MODES).map(|m| (m.label().to_string(), m.label().to_string())).collect()
 }
 
 /// The patterns the Pattern field offers (the document's, then the library's, deduplicated by id), as the session

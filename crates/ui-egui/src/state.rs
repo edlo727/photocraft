@@ -127,6 +127,9 @@ pub struct View {
     /// Canvas camera rotation in degrees, wrapped to (−180, 180]. Turns the view, not the pixels.
     #[serde(default)]
     pub rotation: f32,
+    /// View › Equirectangular Live Projection camera, when on (live_projection.rs; Projection Edition).
+    #[serde(default)]
+    pub projection: Option<crate::live_projection::ProjectionView>,
     /// A discrete zoom command asks the canvas to ease to the camera above; never persisted.
     #[serde(skip)]
     pub(crate) zoom_animating: bool,
@@ -183,6 +186,7 @@ impl Default for View {
             pending: View::first_fit(),
             doc_size: [0, 0],
             rotation: 0.0,
+            projection: None,
             zoom_animating: false,
             zoom_anchor: None,
             zoom_from: None,

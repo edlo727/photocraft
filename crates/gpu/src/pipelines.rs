@@ -103,7 +103,15 @@ impl Pipelines {
         if sequential {
             missing.into_iter().for_each(build);
         } else {
-            super::fx::par_map(missing, build);
+            // GL serialises every call through one context lock that wgpu-hal gives up on after a
+            // second, panicking in whichever build thread waited ("Could not lock adapter context"):
+            // with the compositor's shader that happens while other threads compile. A panicking
+            // parallel build is retried one pipeline at a time, which never waits on the lock
+            // (Projection Edition).
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::fx::par_map(missing.clone(), &build))).is_err() {
+                log::warn!("GPU compositor: parallel pipeline build failed; building one pipeline at a time");
+                missing.into_iter().for_each(build);
+            }
         }
         let first_error = |maps: bool| {
             self.kernels.iter().filter(|k| k.kernel.is_map() == maps).flat_map(|k| k.built.get().into_iter().flatten()).find_map(|b| b.as_ref().err().cloned())

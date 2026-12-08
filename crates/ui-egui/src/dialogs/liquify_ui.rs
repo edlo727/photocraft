@@ -327,7 +327,7 @@ impl Engine {
             let dirty = Rect::new(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32);
             render_components(source, bounds, field, self.proxy.scale, &self.target, bounds, dirty, &mut self.out);
         } else {
-            self.proxy.render(field, r, &mut self.out);
+            self.proxy.render(field, r, &mut self.out, photocraft_algo::liquify::NO_ENCODE);
         }
         let Some(sel) = &self.selection else { return };
         let w = self.proxy.w;
@@ -480,7 +480,7 @@ impl Engine {
                 render_components(&self.source, self.canvas, field, 1.0, &self.target, render, render, &mut buf)
             } else {
                 let mut scratch = Vec::new();
-                ProxyImage::render_full_resolution(&self.source, field, render, render, &mut buf, &mut scratch)
+                ProxyImage::render_full_resolution(&self.source, field, render, render, &mut buf, &mut scratch, photocraft_algo::liquify::NO_ENCODE)
             };
             if rendered {
                 self.select_view(&mut buf, render, render);

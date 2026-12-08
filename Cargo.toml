@@ -30,6 +30,7 @@ photocraft-formats = { package = "craft-file-formats", git = "https://github.com
 photocraft-raw = { path = "crates/raw" }
 craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "a7ad9b7039edd9fdde0fe497af2b24a513a431ac" }
 photocraft-compose = { path = "crates/compose" }
+photocraft-ocio = { path = "crates/ocio" }
 photocraft-gpu = { path = "crates/gpu" }
 photocraft-paint = { path = "crates/paint" }
 photocraft-algo = { path = "crates/algo" }

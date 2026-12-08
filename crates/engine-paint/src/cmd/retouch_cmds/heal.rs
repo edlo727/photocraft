@@ -141,7 +141,7 @@ pub const HISTORY_BRUSH_MISSING_CHANNEL: &str = "The selected history state has 
 /// brushes, a single group, type layer, shape or smart object, or a source in another colour mode
 /// or bit depth (Image › Mode › Indexed Color flattens into a new layer), wasn't measured and is
 /// refused as before.
-pub(super) fn history_source(s: &Session, id: Option<LayerId>, p: &Value, cmd: &str) -> Result<Surface> {
+pub(crate) fn history_source(s: &Session, id: Option<LayerId>, p: &Value, cmd: &str) -> Result<Surface> {
     use crate::channel_cmds::{Target, target_of};
 
     let st = s.active().ok_or(EngineError::NoDocument)?;

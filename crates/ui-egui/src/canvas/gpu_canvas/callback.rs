@@ -78,6 +78,37 @@ impl CanvasCallback {
         let shift = [exact[0] - origin[0], exact[1] - origin[1]].map(|v| if v.is_finite() { v.clamp(-0.5, 0.5) } else { 0.0 });
         let (mode, lod) = filter_mode(scale);
         let g = style.gamut_color;
+        // Live projection (Projection Edition / PhotoCraft VFX): flag (1 perspective, 2 rotated
+        // latlong), yaw, pitch (radians), view-plane units per device pixel, and the view's centre
+        // in device pixels; a rotated latlong adds its panorama's height and the rotation's columns
+        // with its origin and width (device pixels).
+        let mut lat = [0.0f32; 13];
+        let proj = match p.projection {
+            Some(super::ProjectionParams { latlong: Some((q, [x, y, w, h])), .. })
+                if q.iter().flatten().all(|v| v.is_finite()) && [x, y, w, h].iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0 =>
+            {
+                let c = self.rect.center();
+                let (ox, oy) = ((self.rect.min.x + x) * ppp, (self.rect.min.y + y) * ppp);
+                lat = [h * ppp, q[0][0], q[1][0], q[2][0], ox, q[0][1], q[1][1], q[2][1], oy, q[0][2], q[1][2], q[2][2], w * ppp];
+                [2.0, 0.0, 0.0, 0.0, c.x * ppp, c.y * ppp]
+            }
+            Some(super::ProjectionParams { camera: [yaw, pitch, fov], .. }) if yaw.is_finite() && pitch.is_finite() && fov.is_finite() => {
+                let h = (self.rect.height() * ppp).max(1.0);
+                let c = self.rect.center();
+                [1.0, yaw.to_radians(), pitch.to_radians(), (fov.to_radians() / 2.0).tan() / (h / 2.0), c.x * ppp, c.y * ppp]
+            }
+            _ => [0.0; 6],
+        };
+        // The perspective view mirrored (a shot camera looked through) and turned about its view
+        // direction (`fs_proj`).
+        let (mirror, roll) = match p.projection {
+            Some(super::ProjectionParams { latlong: None, mirror, roll, .. }) => (if mirror { 1.0 } else { 0.0 }, if roll.is_finite() { roll.to_radians() } else { 0.0 }),
+            _ => (0.0, 0.0),
+        };
+        let qr = match p.projection_rot {
+            Some(q) if q.iter().all(|v| v.is_finite()) => [q[0], q[1], q[2], q[3], 1.0],
+            _ => [0.0, 0.0, 0.0, 1.0, 0.0],
+        };
         // 32-bit preview: linear-light gain 2^exposure (0 = off) and 1 / gamma.
         let (gain, inv_gamma) = match p.hdr {
             Some([e, gm]) if e.is_finite() && gm.is_finite() && gm > 0.0 => (2f32.powf(e.clamp(-20.0, 20.0)), 1.0 / gm.max(0.01)),
@@ -96,9 +127,10 @@ impl CanvasCallback {
             lod,
             shift[0],
             shift[1],
+            // View › Viewer Channel (PhotoCraft VFX), carried in the display mode's high bits (`display::DISPLAY_CHANNEL_SHIFT`).
+            f32::from(p.display >> crate::canvas::display::DISPLAY_CHANNEL_SHIFT),
             0.0,
-            0.0,
-            p.display as f32,
+            f32::from(p.display & ((1 << crate::canvas::display::DISPLAY_CHANNEL_SHIFT) - 1)),
             if out_linear { 1.0 } else { 0.0 },
             0.0,
             0.0,
@@ -122,6 +154,36 @@ impl CanvasCallback {
             },
             p.center[0],
             p.center[1],
+            0.0,
+            qr[0],
+            qr[1],
+            qr[2],
+            proj[0],
+            proj[1],
+            proj[2],
+            proj[3],
+            proj[4],
+            proj[5],
+            qr[3],
+            qr[4],
+            // l, m, n: the rotated latlong's rotation columns with its origin and width.
+            lat[1],
+            lat[2],
+            lat[3],
+            lat[4],
+            lat[5],
+            lat[6],
+            lat[7],
+            lat[8],
+            lat[9],
+            lat[10],
+            lat[11],
+            lat[12],
+            // o: its panorama height, the perspective view's mirror and roll.
+            lat[0],
+            mirror,
+            roll,
+            0.0,
         ]
     }
 }
@@ -194,8 +256,17 @@ impl CallbackTrait for CanvasCallback {
         let rot = if self.params.rotation.is_finite() { self.params.rotation } else { 0.0 };
         let (cos, sin) = if rot.abs() < 1e-8 { (1.0, 0.0) } else { (rot.cos(), rot.sin()) };
         let cen = self.params.center;
-        pass.set_pipeline(&res.tile_pipeline);
         pass.set_bind_group(2, res.luts.get(&(self.params.doc, self.params.output)).unwrap_or(&res.identity_lut), &[]);
+        if self.params.projection.is_some() {
+            // Live projection: every tile covers the whole view and keeps only the directions that land in it.
+            pass.set_pipeline(&res.proj_pipeline);
+            for t in &doc.tiles {
+                pass.set_bind_group(1, &t.bind_group, &[0]);
+                pass.draw(0..6, 0..1);
+            }
+            return;
+        }
+        pass.set_pipeline(&res.tile_pipeline);
         for t in &doc.tiles {
             let [tx, ty, tw, th] = t.rect.map(|v| v as f32);
             let (x0, y0, x1, y1) = tile_screen_aabb(origin, scale, cen, cos, sin, [tx, ty, tw, th]);

@@ -13,6 +13,7 @@ use crate::{Result, Session};
 const TABLES: &[Table] = &[
     ("paint::edit_menu", crate::cmd::table::paint::edit_menu::specs),
     ("paint::stroke", crate::cmd::table::paint::stroke::specs),
+    ("paint::projection", crate::cmd::table::paint::projection::specs),
     ("brush_cmds", crate::brush_cmds::specs),
     ("eraser_cmds", crate::eraser_cmds::specs),
     ("retouch_cmds", crate::retouch_cmds::specs),

@@ -66,7 +66,8 @@ impl Item {
 /// The Brush's and Pencil's Mode list in the options bar's order, Behind and Clear after Dissolve:
 /// `(mode, behind)`, `(None, false)` being Clear.
 pub(crate) fn choices() -> Vec<((Option<BlendMode>, bool), &'static str)> {
-    let mut choices: Vec<_> = BlendMode::LAYER_MODES.iter().map(|m| ((Some(*m), false), m.label())).collect();
+    // PhotoCraft VFX 0.7: the Nuke Merge operations follow while the Layers panel lists them.
+    let mut choices: Vec<_> = BlendMode::menu_modes().map(|m| ((Some(m), false), m.label())).collect();
     let at = choices.iter().position(|o| o.0 == (Some(BlendMode::Dissolve), false)).map_or(choices.len(), |i| i + 1);
     choices.insert(at, ((None, true), "Behind"));
     choices.insert(at + 1, ((None, false), "Clear"));
@@ -83,7 +84,11 @@ pub(crate) fn pattern_stamp_choices() -> Vec<((Option<BlendMode>, bool), &'stati
 /// and Hue), with Behind and/or Clear after Dissolve.
 fn blend_items(behind: bool, clear: bool) -> Vec<Item> {
     let mut out = Vec::new();
-    for m in BlendMode::LAYER_MODES {
+    for m in BlendMode::menu_modes() {
+        // A Nuke operation (VFX 0.7) starts its own group after Photoshop's modes.
+        if m == BlendMode::NUKE_MODES[0] {
+            out.push(Item::Separator);
+        }
         if crate::panels::blend_shortcut(m).is_some_and(craft::ui::patterns::blend_keys::BlendShortcut::starts_group) {
             out.push(Item::Separator);
         }

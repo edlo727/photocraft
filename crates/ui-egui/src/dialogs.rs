@@ -140,6 +140,9 @@ pub(crate) mod params {
         ParamFamily::new(crate::tools::symmetry_ui::owns_segments, crate::tools::symmetry_ui::run_segments),
         ParamFamily { check: Some(duplicate_layer_ui::check), ..ParamFamily::new(duplicate_layer_ui::owns, duplicate_layer_ui::run) },
         ParamFamily::new(snapshot_dialog::owns, snapshot_dialog::run),
+        ParamFamily { check: Some(super::input_space_ui::check), ..ParamFamily::new(super::input_space_ui::owns, super::input_space_ui::run) },
+        ParamFamily { check: Some(super::depth_ui::check), ..ParamFamily::new(super::depth_ui::owns, super::depth_ui::run) },
+        ParamFamily { check: Some(super::exr_export_ui::check), ..ParamFamily::new(super::exr_export_ui::owns, super::exr_export_ui::run) },
         ParamFamily::new(raw_options_ui::owns, raw_options_ui::run),
         ParamFamily::new(history_options_ui::owns, history_options_ui::run),
         ParamFamily::new(brush_preset_dialog::owns, brush_preset_dialog::run),
@@ -899,6 +902,12 @@ pub mod color_table_ui;
 pub(crate) mod conditional_mode_change_dialog;
 pub(crate) mod contact_sheet_ui;
 pub mod count_group_name_ui;
+// PhotoCraft VFX: Image › Input Colour Space… (the OCIO viewer's input).
+pub mod input_space_ui;
+// PhotoCraft VFX: the 32 → 16 / 8 Bits/Channel dialog (highlights above 1.0, live preview).
+pub mod depth_ui;
+// PhotoCraft VFX: File › Export › Export Multi-channel EXR (ACES)… (EXR layers + Nuke script).
+pub mod exr_export_ui;
 pub mod credits;
 pub mod dds_options_ui;
 mod define_name;

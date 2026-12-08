@@ -147,6 +147,10 @@ pub(crate) fn arrow_key(app: &mut PhotocraftApp, direction: egui::Vec2, mods: Mo
     if app.ui.text_edit.is_some() {
         return false;
     }
+    // Projection Edition: in Equirectangular Live Projection the arrows turn the view.
+    if crate::live_projection::arrow_key(app, direction, mods.shift, mods.alt) {
+        return true;
+    }
     // An open outline keeps ⌘-arrows as it keeps the plain ones: `cmd_nudges` cannot see it.
     let cmd = mods.cmd && !outline_open && crate::hold_keys::cmd_nudges(app);
     if app.ui.tool != Tool::Move && !cmd {

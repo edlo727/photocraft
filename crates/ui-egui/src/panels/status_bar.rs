@@ -96,6 +96,8 @@ pub(crate) fn document_area_status(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             let props = StatusRegion { version, rect: ui.max_rect(), label, app };
             let _ = MemoView::new("document_status", props, status_region).show(ui);
         });
+    // PhotoCraft VFX: the viewer bar (OCIO viewer, viewer channel, 32-bit exposure / gamma) above it.
+    super::viewer_bar::viewer_bar(app, ui, env.tokens.size.bar.status);
 }
 
 /// The document status pane, versioned like an AppShell status slot and replayable independently of the canvas.

@@ -8,6 +8,8 @@
 
 // The core items this crate's code names as `crate::x`, so the code reads as it did inside core
 // (photocraft#15710).
+// Projection Edition: the core items the Live Projection modules name as `crate::x`.
+use photocraft_engine_core::{equirect, file_cmds, image_cmds, vector_cmds};
 use photocraft_engine_core::{
     DocState, EngineError, Result, Session, active_layer_of, adjust_params, allocation, brush_defs, brush_preset_cmds, channel_cmds, color_channels,
     color_cmds, commands, content_sampling, extra_cmds, fix_selection, float_cmds, history_source_cmds, ink_background_refusal, jobs, layer_multi_cmds,
@@ -19,6 +21,14 @@ use photocraft_engine_core::{command_specs, hidden_target, param_schema, prefs};
 pub mod cmd;
 pub mod history_source;
 mod install;
+// Equirectangular Live Projection (Projection Edition): commands that work through the view.
+mod projected_bench;
+pub(crate) mod projected_fill;
+pub mod projected_level;
+pub mod projected_path;
+pub mod projected_select;
+pub mod projected_tool;
+pub mod projected_transform;
 
 pub use cmd::adjustment_brush_cmds;
 pub use cmd::brush_cmds;

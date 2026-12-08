@@ -9,6 +9,7 @@ target/
 /temp
 /book/output
 /craft-fonts
+/vcpkg_installed
 /result
 /result-*
 *.log
